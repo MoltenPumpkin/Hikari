@@ -249,7 +249,12 @@ impl App {
             Message::RawId(raw) => {
                 let Some(screen) = self.current.clone() else { return Task::none() };
                 self.placed_on = Some(screen.clone());
-                Task::perform(async move { hikari_display::x11::place_fullscreen(raw, &screen) }, Message::Placed)
+                // Placement waits on the window manager, so keep it off the async threads.
+                let place = move || hikari_display::x11::place_fullscreen(raw, &screen);
+                Task::perform(
+                    async move { tokio::task::spawn_blocking(place).await.unwrap_or_else(|e| Err(e.to_string())) },
+                    Message::Placed,
+                )
             }
             Message::Placed(Err(e)) => {
                 tracing::warn!("{e}");

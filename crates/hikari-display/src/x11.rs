@@ -4,10 +4,11 @@
 //! know `_NET_WM_FULLSCREEN_MONITORS` still fullscreen it on the right screen.
 
 use hikari_core::ipc::Screen;
+use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask, PropMode, Window,
+    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask, MapState, PropMode, Window,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -26,6 +27,7 @@ x11rb::atom_manager! {
     }
 }
 
+const NET_WM_STATE_REMOVE: u32 = 0;
 const NET_WM_STATE_ADD: u32 = 1;
 /// Source indication: a pager or other tool acting for the user.
 const SOURCE_USER: u32 = 2;
@@ -55,37 +57,109 @@ fn place_on(
     // it covers the whole monitor (Mutter and Muffin would otherwise unredirect it).
     conn.change_property32(PropMode::REPLACE, window, atoms._NET_WM_BYPASS_COMPOSITOR, AtomEnum::CARDINAL, &[2])?;
 
-    conn.configure_window(
-        window,
-        &ConfigureWindowAux::new()
-            .x(screen.x)
-            .y(screen.y)
-            .width(screen.width_px.max(1))
-            .height(screen.height_px.max(1)),
-    )?;
+    let geometry =
+        ConfigureWindowAux::new().x(screen.x).y(screen.y).width(screen.width_px.max(1)).height(screen.height_px.max(1));
+    let state = [
+        atoms._NET_WM_STATE_FULLSCREEN,
+        atoms._NET_WM_STATE_ABOVE,
+        atoms._NET_WM_STATE_SKIP_TASKBAR,
+        atoms._NET_WM_STATE_SKIP_PAGER,
+    ];
+
+    // A window manager ignores state requests for a window it has not taken
+    // charge of yet, and the window is often that new here. EWMH says to set
+    // the initial state as a property before mapping instead, so do that, then
+    // wait until the window manager has mapped it and ask again.
+    let managed = || -> bool {
+        conn.get_window_attributes(window)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+    };
+    if !managed() {
+        conn.change_property32(PropMode::REPLACE, window, atoms._NET_WM_STATE, AtomEnum::ATOM, &state)?;
+        conn.configure_window(window, &geometry)?;
+        conn.flush()?;
+        if !wait_for(Duration::from_secs(3), managed) {
+            tracing::debug!("the window manager has not mapped the HUD yet; placing it anyway");
+        }
+    }
+    // Move it onto the monitor first: window managers fullscreen a window on
+    // the monitor it is on, and ignore moves once it is fullscreen.
+    conn.configure_window(window, &geometry)?;
 
     let send = |kind: u32, data: [u32; 5]| -> Result<(), Box<dyn std::error::Error>> {
         let event = ClientMessageEvent::new(32, window, kind, data);
         conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event)?;
         Ok(())
     };
-
-    if supported.contains(&atoms._NET_WM_FULLSCREEN_MONITORS)
-        && let Some(index) = xinerama_index(conn, root, screen)
-    {
-        send(atoms._NET_WM_FULLSCREEN_MONITORS, [index, index, index, index, SOURCE_USER])?;
-    }
-    send(
-        atoms._NET_WM_STATE,
-        [NET_WM_STATE_ADD, atoms._NET_WM_STATE_FULLSCREEN, atoms._NET_WM_STATE_ABOVE, SOURCE_USER, 0],
-    )?;
-    send(
-        atoms._NET_WM_STATE,
-        [NET_WM_STATE_ADD, atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER, SOURCE_USER, 0],
-    )?;
+    let request_state = || -> Result<(), Box<dyn std::error::Error>> {
+        if supported.contains(&atoms._NET_WM_FULLSCREEN_MONITORS)
+            && let Some(index) = xinerama_index(conn, root, screen)
+        {
+            send(atoms._NET_WM_FULLSCREEN_MONITORS, [index, index, index, index, SOURCE_USER])?;
+        }
+        send(atoms._NET_WM_STATE, [NET_WM_STATE_ADD, state[0], state[1], SOURCE_USER, 0])?;
+        send(atoms._NET_WM_STATE, [NET_WM_STATE_ADD, state[2], state[3], SOURCE_USER, 0])?;
+        conn.flush()?;
+        Ok(())
+    };
+    request_state()?;
     send(atoms._NET_ACTIVE_WINDOW, [SOURCE_USER, x11rb::CURRENT_TIME, 0, 0, 0])?;
     conn.flush()?;
+
+    // Check it took; ask once more if not (some window managers drop a request
+    // that arrives while they are still setting the window up).
+    let fullscreen = || -> bool {
+        conn.get_property(false, window, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 64)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|mut v| v.any(|a| a == atoms._NET_WM_STATE_FULLSCREEN)))
+            .unwrap_or(false)
+    };
+    if !wait_for(Duration::from_secs(1), fullscreen) {
+        conn.configure_window(window, &geometry)?;
+        request_state()?;
+        if !wait_for(Duration::from_secs(1), fullscreen) {
+            return Err("the window manager did not make the HUD fullscreen".into());
+        }
+    }
+
+    // A window manager may have placed the window by its own rules (often on
+    // the monitor with the focused window) and made it fullscreen there.
+    // Leave fullscreen, move it, and go fullscreen again.
+    let on_target = || -> bool {
+        conn.translate_coordinates(window, root, 0, 0)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| crate::screen_at(std::slice::from_ref(screen), r.dst_x.into(), r.dst_y.into()).is_some())
+    };
+    if !on_target() {
+        send(atoms._NET_WM_STATE, [NET_WM_STATE_REMOVE, state[0], 0, SOURCE_USER, 0])?;
+        conn.flush()?;
+        wait_for(Duration::from_secs(1), || !fullscreen());
+        conn.configure_window(window, &geometry)?;
+        request_state()?;
+        wait_for(Duration::from_secs(1), fullscreen);
+        if !on_target() {
+            tracing::debug!("the window manager kept the HUD off {}", screen.connector);
+        }
+    }
     Ok(())
+}
+
+/// Poll `done` every 20 ms until it is true or `limit` passes.
+fn wait_for(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The screen the mouse pointer is on, taken from `screens` when the pointer is
