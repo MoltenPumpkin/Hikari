@@ -1,0 +1,16 @@
+[package]
+name = "hikari-core"
+description = "Shared types for Hikari: system profile, paths and layered configuration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,346 @@
+# Native dependencies `hikari doctor` checks for.
+#
+# Each entry is shown only when every `when` condition holds, and counts as
+# present when any one `check` succeeds. Package names are per package
+# manager; "a|b" lists alternatives and the first one the package manager
+# knows is used (Ubuntu 24.04 renamed libasound2 to libasound2t64, for example).
+#
+# when:  display = "x11"|"wayland"   gpu = "intel"|"amd"|"nvidia"
+#        desktop = [..]  desktop_not = [..]  init_not = "systemd"
+#        audio = "pipewire"  battery / bluetooth / external_monitor = true
+# check: libs = [sonames]  bins = [programs]  paths = [files]
+#        session_bus / system_bus = "well.known.Name"  gpu_vulkan = true
+# level: required | recommended | optional
+# stage: runtime (default) | build
+# verify = false: the names exist only on some distributions that share a
+#   package manager, so `hikari doctor --verify-packages` skips them
+
+# ------------------------------------------------------------------ graphics
+
+[[dep]]
+id = "vulkan-loader"
+name = "Vulkan loader"
+purpose = "GPU rendering for the HUD and GPU speech-to-text"
+level = "recommended"
+check = { libs = ["libvulkan.so.1"] }
+packages = { apt = ["libvulkan1"], dnf = ["vulkan-loader"], pacman = ["vulkan-icd-loader"], zypper = ["libvulkan1"], apk = ["vulkan-loader"], xbps = ["vulkan-loader"], emerge = ["media-libs/vulkan-loader"], nix = ["vulkan-loader"] }
+
+[[dep]]
+id = "vulkan-intel"
+name = "Vulkan driver for Intel graphics"
+purpose = "GPU rendering and speech-to-text on the Intel GPU"
+level = "recommended"
+when = { gpu = "intel" }
+check = { gpu_vulkan = true }
+packages = { apt = ["mesa-vulkan-drivers"], dnf = ["mesa-vulkan-drivers"], pacman = ["vulkan-intel"], zypper = ["libvulkan_intel"], apk = ["mesa-vulkan-intel"], xbps = ["mesa-vulkan-intel"], emerge = ["media-libs/mesa"] }
+notes = { nix = "Set hardware.graphics.enable = true in configuration.nix." }
+
+[[dep]]
+id = "vulkan-amd"
+name = "Vulkan driver for AMD graphics"
+purpose = "GPU rendering and speech-to-text on the AMD GPU"
+level = "recommended"
+when = { gpu = "amd" }
+check = { gpu_vulkan = true }
+packages = { apt = ["mesa-vulkan-drivers"], dnf = ["mesa-vulkan-drivers"], pacman = ["vulkan-radeon"], zypper = ["libvulkan_radeon"], apk = ["mesa-vulkan-ati"], xbps = ["mesa-vulkan-radeon"], emerge = ["media-libs/mesa"] }
+notes = { nix = "Set hardware.graphics.enable = true in configuration.nix." }
+
+[[dep]]
+id = "vulkan-nvidia"
+name = "Vulkan driver for NVIDIA graphics"
+purpose = "GPU rendering and speech-to-text on the NVIDIA GPU"
+level = "recommended"
+when = { gpu = "nvidia" }
+check = { gpu_vulkan = true }
+packages = { pacman = ["nvidia-utils"] }
+notes = { apt = "Install the proprietary driver: sudo ubuntu-drivers install (Ubuntu, Mint) or your distribution's driver tool.", dnf = "Install akmod-nvidia from RPM Fusion.", zypper = "Install the NVIDIA driver from the openSUSE NVIDIA repository.", nix = "Set services.xserver.videoDrivers = [ \"nvidia\" ] in configuration.nix.", other = "Install the proprietary NVIDIA driver; it includes Vulkan support." }
+
+[[dep]]
+id = "nvml"
+name = "NVIDIA management library"
+purpose = "GPU temperature, clocks, fan and power readings"
+level = "optional"
+when = { gpu = "nvidia" }
+check = { libs = ["libnvidia-ml.so.1"] }
+notes = { other = "It ships with the proprietary NVIDIA driver." }
+
+[[dep]]
+id = "xkbcommon-x11"
+name = "xkbcommon (X11)"
+purpose = "Keyboard input for Hikari's windows on X11"
+level = "required"
+when = { display = "x11" }
+check = { libs = ["libxkbcommon-x11.so.0"] }
+packages = { apt = ["libxkbcommon-x11-0"], dnf = ["libxkbcommon-x11"], pacman = ["libxkbcommon-x11"], zypper = ["libxkbcommon-x11-0"], apk = ["libxkbcommon-x11"], xbps = ["libxkbcommon-x11"], emerge = ["x11-libs/libxkbcommon"], nix = ["libxkbcommon"] }
+
+[[dep]]
+id = "xkbcommon"
+name = "xkbcommon"
+purpose = "Keyboard input for Hikari's windows on Wayland"
+level = "required"
+when = { display = "wayland" }
+check = { libs = ["libxkbcommon.so.0"] }
+packages = { apt = ["libxkbcommon0"], dnf = ["libxkbcommon"], pacman = ["libxkbcommon"], zypper = ["libxkbcommon0"], apk = ["libxkbcommon"], xbps = ["libxkbcommon"], emerge = ["x11-libs/libxkbcommon"], nix = ["libxkbcommon"] }
+
+[[dep]]
+id = "wayland-client"
+name = "Wayland client library"
+purpose = "Drawing Hikari's windows on Wayland"
+level = "required"
+when = { display = "wayland" }
+check = { libs = ["libwayland-client.so.0"] }
+packages = { apt = ["libwayland-client0"], dnf = ["libwayland-client"], pacman = ["wayland"], zypper = ["libwayland-client0"], apk = ["wayland-libs-client"], xbps = ["wayland"], emerge = ["dev-libs/wayland"], nix = ["wayland"] }
+
+# ------------------------------------------------------------------ audio
+
+[[dep]]
+id = "alsa-lib"
+name = "ALSA library"
+purpose = "Microphone capture and audio playback"
+level = "required"
+check = { libs = ["libasound.so.2"] }
+packages = { apt = ["libasound2t64|libasound2"], dnf = ["alsa-lib"], pacman = ["alsa-lib"], zypper = ["libasound2"], apk = ["alsa-lib"], xbps = ["alsa-lib"], emerge = ["media-libs/alsa-lib"], nix = ["alsa-lib"] }
+
+[[dep]]
+id = "pipewire-alsa"
+name = "PipeWire ALSA plugin"
+purpose = "Routes Hikari's audio through PipeWire instead of grabbing the sound card directly"
+level = "recommended"
+when = { audio = "pipewire" }
+check = { paths = ["/usr/share/alsa/alsa.conf.d/99-pipewire-default.conf", "/etc/alsa/conf.d/99-pipewire-default.conf", "/usr/share/alsa/alsa.conf.d/50-pipewire.conf", "/etc/alsa/conf.d/50-pipewire.conf"] }
+packages = { apt = ["pipewire-alsa"], dnf = ["pipewire-alsa"], pacman = ["pipewire-alsa"], zypper = ["pipewire-alsa"], apk = ["pipewire-alsa"], xbps = ["alsa-pipewire"], emerge = ["media-video/pipewire"] }
+notes = { nix = "Set services.pipewire.alsa.enable = true in configuration.nix.", xbps = "Then link the config: see the Void handbook's PipeWire page." }
+
+# ------------------------------------------------------------------ desktop integration
+
+[[dep]]
+id = "xdg-desktop-portal"
+name = "XDG desktop portal"
+purpose = "Global shortcuts, screenshots, screen recording and theme detection"
+level = "recommended"
+check = { session_bus = "org.freedesktop.portal.Desktop" }
+packages = { apt = ["xdg-desktop-portal"], dnf = ["xdg-desktop-portal"], pacman = ["xdg-desktop-portal"], zypper = ["xdg-desktop-portal"], apk = ["xdg-desktop-portal"], xbps = ["xdg-desktop-portal"], emerge = ["sys-apps/xdg-desktop-portal"], nix = ["xdg-desktop-portal"] }
+notes = { nix = "Set xdg.portal.enable = true in configuration.nix." }
+
+[[dep]]
+id = "portal-xapp"
+name = "XApp portal backend"
+purpose = "Portal features (shortcuts, screenshots, appearance) on Cinnamon, MATE and Xfce"
+level = "recommended"
+when = { desktop = ["cinnamon", "mate", "xfce"] }
+check = { paths = ["/usr/share/xdg-desktop-portal/portals/xapp.portal"] }
+packages = { apt = ["xdg-desktop-portal-xapp"], dnf = ["xdg-desktop-portal-xapp"], pacman = ["xdg-desktop-portal-xapp"], zypper = ["xdg-desktop-portal-xapp"], xbps = ["xdg-desktop-portal-xapp"], emerge = ["sys-apps/xdg-desktop-portal-xapp"] }
+
+[[dep]]
+id = "portal-gnome"
+name = "GNOME portal backend"
+purpose = "Portal features (shortcuts, screenshots, appearance) on GNOME"
+level = "recommended"
+when = { desktop = ["gnome", "budgie", "pantheon", "unity", "niri"] }
+check = { paths = ["/usr/share/xdg-desktop-portal/portals/gnome.portal"] }
+packages = { apt = ["xdg-desktop-portal-gnome"], dnf = ["xdg-desktop-portal-gnome"], pacman = ["xdg-desktop-portal-gnome"], zypper = ["xdg-desktop-portal-gnome"], apk = ["xdg-desktop-portal-gnome"], xbps = ["xdg-desktop-portal-gnome"], emerge = ["sys-apps/xdg-desktop-portal-gnome"], nix = ["xdg-desktop-portal-gnome"] }
+
+[[dep]]
+id = "portal-kde"
+name = "KDE portal backend"
+purpose = "Portal features (shortcuts, screenshots, appearance) on KDE Plasma"
+level = "recommended"
+when = { desktop = ["kde"] }
+check = { paths = ["/usr/share/xdg-desktop-portal/portals/kde.portal"] }
+packages = { apt = ["xdg-desktop-portal-kde"], dnf = ["xdg-desktop-portal-kde"], pacman = ["xdg-desktop-portal-kde"], zypper = ["xdg-desktop-portal-kde"], apk = ["xdg-desktop-portal-kde"], xbps = ["xdg-desktop-portal-kde"], emerge = ["kde-plasma/xdg-desktop-portal-kde"], nix = ["kdePackages.xdg-desktop-portal-kde"] }
+
+[[dep]]
+id = "portal-hyprland"
+name = "Hyprland portal backend"
+purpose = "Screenshots and screen recording on Hyprland"
+level = "recommended"
+when = { desktop = ["hyprland"] }
+check = { paths = ["/usr/share/xdg-desktop-portal/portals/hyprland.portal"] }
+packages = { dnf = ["xdg-desktop-portal-hyprland"], pacman = ["xdg-desktop-portal-hyprland"], zypper = ["xdg-desktop-portal-hyprland"], apk = ["xdg-desktop-portal-hyprland"], xbps = ["xdg-desktop-portal-hyprland"], emerge = ["gui-libs/xdg-desktop-portal-hyprland"], nix = ["xdg-desktop-portal-hyprland"] }
+
+[[dep]]
+id = "portal-wlr"
+name = "wlroots portal backend"
+purpose = "Screenshots and screen recording on wlroots compositors"
+level = "recommended"
+when = { desktop = ["sway", "river", "wayfire", "labwc"] }
+check = { paths = ["/usr/share/xdg-desktop-portal/portals/wlr.portal"] }
+packages = { apt = ["xdg-desktop-portal-wlr"], dnf = ["xdg-desktop-portal-wlr"], pacman = ["xdg-desktop-portal-wlr"], zypper = ["xdg-desktop-portal-wlr"], apk = ["xdg-desktop-portal-wlr"], xbps = ["xdg-desktop-portal-wlr"], emerge = ["gui-libs/xdg-desktop-portal-wlr"], nix = ["xdg-desktop-portal-wlr"] }
+
+[[dep]]
+id = "secret-service"
+name = "Secret Service (keyring)"
+purpose = "Storing the optional Claude API key securely"
+level = "recommended"
+when = { desktop_not = ["kde"] }
+check = { session_bus = "org.freedesktop.secrets" }
+packages = { apt = ["gnome-keyring"], dnf = ["gnome-keyring"], pacman = ["gnome-keyring"], zypper = ["gnome-keyring"], apk = ["gnome-keyring"], xbps = ["gnome-keyring"], emerge = ["gnome-base/gnome-keyring"], nix = ["gnome-keyring"] }
+notes = { other = "Without it Hikari stores secrets in an encrypted file instead." }
+
+[[dep]]
+id = "kwallet"
+name = "KWallet Secret Service"
+purpose = "Storing the optional Claude API key securely"
+level = "recommended"
+when = { desktop = ["kde"] }
+check = { session_bus = "org.freedesktop.secrets" }
+notes = { other = "Enable \"Use KWallet for the Secret Service interface\" in System Settings, or Hikari falls back to an encrypted file." }
+
+[[dep]]
+id = "geoclue"
+name = "GeoClue"
+purpose = "Location for weather and sunrise times without an IP lookup"
+level = "optional"
+check = { system_bus = "org.freedesktop.GeoClue2" }
+packages = { apt = ["geoclue-2.0"], dnf = ["geoclue2"], pacman = ["geoclue"], zypper = ["geoclue2"], apk = ["geoclue"], xbps = ["geoclue2"], emerge = ["app-misc/geoclue"] }
+notes = { nix = "Set services.geoclue2.enable = true in configuration.nix." }
+
+[[dep]]
+id = "logind"
+name = "logind"
+purpose = "Lock, sleep, logout, reboot and shutdown without root"
+level = "recommended"
+when = { init_not = "systemd" }
+# elogind is packaged for non-systemd Debian derivatives (Devuan, MX) but not Ubuntu.
+verify = false
+check = { system_bus = "org.freedesktop.login1" }
+packages = { apt = ["elogind"], pacman = ["elogind"], apk = ["elogind"], xbps = ["elogind"], emerge = ["sys-auth/elogind"] }
+notes = { other = "systemd includes logind; other init systems need elogind." }
+
+[[dep]]
+id = "upower"
+name = "UPower"
+purpose = "Battery and power-source events"
+level = "recommended"
+when = { battery = true }
+check = { system_bus = "org.freedesktop.UPower" }
+packages = { apt = ["upower"], dnf = ["upower"], pacman = ["upower"], zypper = ["upower"], apk = ["upower"], xbps = ["upower"], emerge = ["sys-power/upower"] }
+notes = { nix = "Set services.upower.enable = true in configuration.nix." }
+
+[[dep]]
+id = "bluez"
+name = "BlueZ"
+purpose = "Bluetooth commands and headphone battery levels"
+level = "recommended"
+when = { bluetooth = true }
+check = { system_bus = "org.bluez" }
+packages = { apt = ["bluez"], dnf = ["bluez"], pacman = ["bluez"], zypper = ["bluez"], apk = ["bluez"], xbps = ["bluez"], emerge = ["net-wireless/bluez"] }
+notes = { nix = "Set hardware.bluetooth.enable = true in configuration.nix." }
+
+[[dep]]
+id = "networkmanager"
+name = "NetworkManager"
+purpose = "Wi-Fi, VPN and airplane-mode commands"
+level = "optional"
+check = { system_bus = "org.freedesktop.NetworkManager" }
+packages = { apt = ["network-manager"], dnf = ["NetworkManager"], pacman = ["networkmanager"], zypper = ["NetworkManager"], apk = ["networkmanager"], xbps = ["NetworkManager"], emerge = ["net-misc/networkmanager"] }
+notes = { other = "Only install it if you are not using another network manager: running two at once breaks networking." }
+
+[[dep]]
+id = "tray-host"
+name = "System tray (StatusNotifier) host"
+purpose = "Hikari's tray icon and menu"
+level = "optional"
+check = { session_bus = "org.kde.StatusNotifierWatcher" }
+notes = { other = "Enable your panel's system-tray applet; Cinnamon, KDE, Xfce and waybar support it. GNOME needs the AppIndicator extension." }
+
+[[dep]]
+id = "smartmontools"
+name = "smartmontools"
+purpose = "Disk health (SMART) readings"
+level = "optional"
+check = { bins = ["smartctl"] }
+packages = { apt = ["smartmontools"], dnf = ["smartmontools"], pacman = ["smartmontools"], zypper = ["smartmontools"], apk = ["smartmontools"], xbps = ["smartmontools"], emerge = ["sys-apps/smartmontools"], nix = ["smartmontools"] }
+
+[[dep]]
+id = "ddcutil"
+name = "ddcutil"
+purpose = "Brightness control for external monitors"
+level = "optional"
+when = { external_monitor = true }
+check = { bins = ["ddcutil"] }
+packages = { apt = ["ddcutil"], dnf = ["ddcutil"], pacman = ["ddcutil"], zypper = ["ddcutil"], apk = ["ddcutil"], xbps = ["ddcutil"], emerge = ["app-misc/ddcutil"], nix = ["ddcutil"] }
+notes = { other = "Your user also needs access to /dev/i2c-* (usually the i2c group)." }
+
+# ------------------------------------------------------------------ building from source
+
+[[dep]]
+id = "rust"
+name = "Rust toolchain"
+purpose = "Building Hikari"
+level = "required"
+stage = "build"
+check = { bins = ["cargo"] }
+notes = { other = "Install Rust with rustup: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" }
+
+[[dep]]
+id = "c-toolchain"
+name = "C/C++ compiler and make"
+purpose = "Building whisper.cpp for speech-to-text"
+level = "required"
+stage = "build"
+check = { bins = ["c++", "g++", "clang++"] }
+packages = { apt = ["build-essential"], dnf = ["gcc", "gcc-c++", "make"], pacman = ["base-devel"], zypper = ["gcc", "gcc-c++", "make"], apk = ["build-base"], xbps = ["base-devel"], emerge = ["sys-devel/gcc"], nix = ["gcc"] }
+
+[[dep]]
+id = "cmake"
+name = "CMake"
+purpose = "Building whisper.cpp for speech-to-text"
+level = "required"
+stage = "build"
+check = { bins = ["cmake"] }
+packages = { apt = ["cmake"], dnf = ["cmake"], pacman = ["cmake"], zypper = ["cmake"], apk = ["cmake"], xbps = ["cmake"], emerge = ["dev-build/cmake"], nix = ["cmake"] }
+
+[[dep]]
+id = "libclang"
+name = "Clang and libclang"
+purpose = "Generating bindings to whisper.cpp"
+level = "required"
+stage = "build"
+check = { bins = ["clang"] }
+packages = { apt = ["clang", "libclang-dev"], dnf = ["clang", "clang-devel"], pacman = ["clang"], zypper = ["clang", "clang-devel"], apk = ["clang-dev"], xbps = ["clang"], emerge = ["llvm-core/clang"], nix = ["clang"] }
+
+[[dep]]
+id = "pkg-config"
+name = "pkg-config"
+purpose = "Finding system libraries while building"
+level = "required"
+stage = "build"
+check = { bins = ["pkg-config", "pkgconf"] }
+packages = { apt = ["pkg-config"], dnf = ["pkgconf-pkg-config"], pacman = ["pkgconf"], zypper = ["pkg-config"], apk = ["pkgconf"], xbps = ["pkg-config"], emerge = ["dev-util/pkgconf"], nix = ["pkg-config"] }
+
+[[dep]]
+id = "alsa-headers"
+name = "ALSA development headers"
+purpose = "Building audio capture"
+level = "required"
+stage = "build"
+check = { paths = ["/usr/include/alsa/asoundlib.h"] }
+packages = { apt = ["libasound2-dev"], dnf = ["alsa-lib-devel"], pacman = ["alsa-lib"], zypper = ["alsa-devel"], apk = ["alsa-lib-dev"], xbps = ["alsa-lib-devel"], emerge = ["media-libs/alsa-lib"], nix = ["alsa-lib"] }
+
+[[dep]]
+id = "vulkan-headers"
+name = "Vulkan development files"
+purpose = "Building GPU speech-to-text"
+level = "recommended"
+stage = "build"
+check = { paths = ["/usr/include/vulkan/vulkan.h"] }
+packages = { apt = ["libvulkan-dev"], dnf = ["vulkan-headers", "vulkan-loader-devel"], pacman = ["vulkan-headers"], zypper = ["vulkan-devel"], apk = ["vulkan-headers", "vulkan-loader-dev"], xbps = ["Vulkan-Headers", "vulkan-loader-devel"], emerge = ["dev-util/vulkan-headers"], nix = ["vulkan-headers"] }
+
+[[dep]]
+id = "glslc"
+name = "glslc shader compiler"
+purpose = "Building GPU speech-to-text"
+level = "recommended"
+stage = "build"
+check = { bins = ["glslc"] }
+packages = { apt = ["glslc"], dnf = ["glslc"], pacman = ["shaderc"], zypper = ["shaderc"], apk = ["shaderc"], xbps = ["shaderc"], emerge = ["media-libs/shaderc"], nix = ["shaderc"] }
+
+[[dep]]
+id = "git"
+name = "Git"
+purpose = "Fetching the source"
+level = "recommended"
+stage = "build"
+check = { bins = ["git"] }
+packages = { apt = ["git"], dnf = ["git"], pacman = ["git"], zypper = ["git"], apk = ["git"], xbps = ["git"], emerge = ["dev-vcs/git"], nix = ["git"] }
