@@ -13,6 +13,7 @@ use toml::Table;
 #[serde(default)]
 pub struct Config {
     pub ui: UiConfig,
+    pub voice: VoiceConfig,
 }
 
 /// How the HUD looks and behaves.
@@ -53,6 +54,60 @@ impl Default for UiConfig {
             active_fps: 60,
             opacity: None,
             clock_seconds: true,
+        }
+    }
+}
+
+/// Listening and speaking.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    /// Listen for the wake word and speak replies. Off: typed commands only.
+    pub enabled: bool,
+    /// Microphone: `auto` (the system default input) or a PulseAudio/PipeWire
+    /// source name from `hikari mics`, or an ALSA device such as `hw:1,0`.
+    pub microphone: String,
+    /// Speaker: `auto` (the system default output) or a sink or ALSA device name.
+    pub speaker: String,
+    /// How readily the wake word fires, from 0 (strict) to 1 (eager).
+    pub wake_sensitivity: f32,
+    /// Speech recognition model: `auto` or a folder name under
+    /// `~/.local/share/hikari/voice/stt`, such as `moonshine-base-en`.
+    pub stt_model: String,
+    /// Voice for replies: `auto` or a folder name under `~/.local/share/hikari/voice/tts`.
+    pub tts_voice: String,
+    /// Speaking speed; 1 is normal, 1.2 is a fifth faster.
+    pub speech_rate: f32,
+    /// Speak replies aloud (captions are always shown).
+    pub speak_replies: bool,
+    /// Pause, in milliseconds, that ends a request.
+    pub end_silence_ms: u32,
+    /// Longest request, in seconds.
+    pub max_request_s: f32,
+    /// How long to wait for an answer to a yes/no question, in seconds.
+    pub answer_window_s: f32,
+    /// Unload the speech models after this many idle seconds (0 keeps them loaded).
+    pub unload_after_s: u32,
+    /// Threads for the speech models (0 picks for this CPU).
+    pub threads: u32,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            microphone: "auto".into(),
+            speaker: "auto".into(),
+            wake_sensitivity: 0.5,
+            stt_model: "auto".into(),
+            tts_voice: "auto".into(),
+            speech_rate: 1.0,
+            speak_replies: true,
+            end_silence_ms: 800,
+            max_request_s: 12.0,
+            answer_window_s: 6.0,
+            unload_after_s: 300,
+            threads: 0,
         }
     }
 }
@@ -111,6 +166,27 @@ impl Config {
         if let Some(o) = ui.opacity.filter(|o| !(0.0..=1.0).contains(o)) {
             warnings.push(format!("hikari.toml: ui.opacity = {o} must be between 0 and 1; using the theme's"));
             ui.opacity = None;
+        }
+        let v = &mut self.voice;
+        for (name, value, lo, hi) in [
+            ("wake_sensitivity", &mut v.wake_sensitivity, 0.0, 1.0),
+            ("speech_rate", &mut v.speech_rate, 0.5, 2.0),
+            ("max_request_s", &mut v.max_request_s, 3.0, 60.0),
+            ("answer_window_s", &mut v.answer_window_s, 2.0, 30.0),
+        ] {
+            if !(lo..=hi).contains(value) {
+                let clamped = value.clamp(lo, hi);
+                warnings.push(format!("hikari.toml: voice.{name} = {value} is out of range; using {clamped}"));
+                *value = clamped;
+            }
+        }
+        if !(200..=3000).contains(&v.end_silence_ms) {
+            let clamped = v.end_silence_ms.clamp(200, 3000);
+            warnings.push(format!(
+                "hikari.toml: voice.end_silence_ms = {} is out of range; using {clamped}",
+                v.end_silence_ms
+            ));
+            v.end_silence_ms = clamped;
         }
         warnings
     }
@@ -172,6 +248,15 @@ mod tests {
         assert_eq!(l.config.ui.opacity, None);
         assert_eq!(l.warnings.len(), 3, "{:?}", l.warnings);
         assert!(l.warnings[0].contains("ui.them"));
+    }
+
+    #[test]
+    fn voice_settings_parse_and_clamp() {
+        let l = Config::parse("[voice]\nmicrophone = \"hw:1,0\"\nspeech_rate = 9.0\n");
+        assert_eq!(l.config.voice.microphone, "hw:1,0");
+        assert_eq!(l.config.voice.speech_rate, 2.0);
+        assert_eq!(l.warnings.len(), 1, "{:?}", l.warnings);
+        assert_eq!(l.config.voice.answer_window_s, 6.0);
     }
 
     #[test]

@@ -6,6 +6,7 @@ members = [
     "crates/hikari-display",
     "crates/hikari-intents",
     "crates/hikari-commands",
+    "crates/hikari-audio",
     "crates/hikari-daemon",
     "crates/hikari-ui",
     "crates/hikari-cli",
@@ -24,6 +25,7 @@ hikari-detect = { path = "crates/hikari-detect" }
 hikari-display = { path = "crates/hikari-display" }
 hikari-intents = { path = "crates/hikari-intents" }
 hikari-commands = { path = "crates/hikari-commands" }
+hikari-audio = { path = "crates/hikari-audio" }
 
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }

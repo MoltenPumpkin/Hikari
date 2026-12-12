@@ -1,0 +1,26 @@
+[package]
+name = "hikari-audio"
+description = "Hikari's voice: microphone and speaker I/O and the hikari-voice worker (wake word, speech recognition, speech)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "hikari-voice"
+path = "src/bin/hikari-voice.rs"
+
+[dependencies]
+hikari-core.workspace = true
+libc.workspace = true
+libloading.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
