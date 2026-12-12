@@ -103,8 +103,8 @@ fn parse_wav(b: &[u8]) -> Result<(Vec<f32>, u32), String> {
             let data = &b[body..end];
             let ch = channels as usize;
             let frames: Vec<f32> = match (format, bits) {
-                (1, 16) => data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect(),
-                (3, 32) => data.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
+                (1, 16) => data.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect(),
+                (3, 32) => data.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect(),
                 _ => return Err(format!("unsupported WAV format {format} with {bits}-bit samples")),
             };
             let mono = frames.chunks(ch).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
