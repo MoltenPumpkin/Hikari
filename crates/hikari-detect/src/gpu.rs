@@ -152,7 +152,6 @@ pub fn plan_speech(host: &Host, gpus: &[Gpu], cpu: &CpuInfo, mem: &MemoryInfo, l
         || host.exists("/opt/rocm");
     let vulkan_loader = libs::available(host, "libvulkan.so.1");
 
-    let describe = |g: &Gpu| g.name.clone().unwrap_or_else(|| format!("{} GPU", g.vendor));
     let vram = |g: &Gpu| g.vram_bytes.unwrap_or(0);
 
     // Prefer discrete GPUs, then the largest VRAM.
@@ -197,12 +196,13 @@ pub fn plan_speech(host: &Host, gpus: &[Gpu], cpu: &CpuInfo, mem: &MemoryInfo, l
             ),
             _ => continue,
         };
-        let kind = if g.integrated { "integrated" } else { "discrete" };
+        let basis = if g.integrated {
+            "integrated GPU sharing system memory".to_string()
+        } else {
+            format!("{:.0} GiB of video memory", vram(g) as f64 / GIB as f64)
+        };
         plan = Some(SpeechPlan {
-            reason: format!(
-                "{backend} on {} ({kind}); {model} should keep a 5-second command under ~1.5 s",
-                describe(g)
-            ),
+            reason: format!("{basis}; {model} should keep a 5-second command under ~1.5 s"),
             backend,
             gpu: Some(i),
             model,

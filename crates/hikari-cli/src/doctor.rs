@@ -317,7 +317,14 @@ fn render(out: &mut String, host: &Host, paths: &Paths, d: &hikari_detect::Detec
     let sp = &p.speech;
     let gpu =
         sp.gpu.and_then(|i| p.gpus.get(i)).and_then(|g| g.name.clone()).map(|n| format!(" on {n}")).unwrap_or_default();
-    row(out, "Backend", format!("{}{gpu}", sp.backend));
+    let backend = match sp.backend.to_string().as_str() {
+        "cuda" => "CUDA".to_string(),
+        "rocm" => "ROCm".to_string(),
+        "vulkan" => "Vulkan".to_string(),
+        "cpu" => "CPU".to_string(),
+        other => other.to_string(),
+    };
+    row(out, "Backend", format!("{backend}{gpu}"));
     row(
         out,
         "Whisper model",
