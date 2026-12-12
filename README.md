@@ -21,14 +21,19 @@ git clone https://github.com/MoltenPumpkin/Hikari.git
 ```
 
 ```bash
-cd Hikari && cargo build --release
+cd Hikari && ./install.sh
 ```
 
-```bash
-./target/release/hikari doctor
-```
+`install.sh` builds Hikari, copies `hikari`, `hikarid` and `hikari-shell` to
+`~/.local/bin`, and makes sure that folder is on your PATH (it adds a short,
+marked block to `~/.profile` and to `~/.bashrc`, `~/.zshrc` or fish's
+`conf.d` if you use those), so `hikari` works in every new terminal. Use
+`./install.sh --system` to install to `/usr/local/bin` for all users instead.
+If you build with `cargo build --release` yourself, `./target/release/hikari
+install` does the same copy. `hikari uninstall` removes the programs and the
+PATH lines and keeps your settings.
 
-`hikari doctor` prints everything Hikari detected and lists missing
+Then it runs `hikari doctor`, which prints everything Hikari detected and lists missing
 dependencies with the exact install command for your distribution.
 
 | Command | What it does |
@@ -46,13 +51,15 @@ so scripts can check it.
 ## Run Hikari
 
 ```bash
-./target/release/hikari start
+hikari start
 ```
 
 This starts `hikarid`, Hikari's background service, which opens the HUD on
 your primary monitor. Press Esc to hide it and `hikari toggle` to bring it
 back. Bind `hikari toggle` to Super+H in your desktop's keyboard settings for
-now; Hikari registers the shortcut itself in phase 9.
+now; Hikari registers the shortcut itself in phase 9. Shortcuts read PATH at
+login, so until you next log in use the full path, `~/.local/bin/hikari toggle`
+(written out, e.g. `/home/you/.local/bin/hikari toggle`).
 
 | Command | What it does |
 |---|---|
@@ -64,6 +71,7 @@ now; Hikari registers the shortcut itself in phase 9.
 | `hikari orb listening` | Set the orb by hand: `idle`, `listening`, `thinking`, `speaking`; add `--claude` for Claude's colour |
 | `hikari caption "text"` | Show text under the orb (`--heard` for a transcript, no text to clear) |
 | `hikari reload` | Re-read settings and themes (they also reload by themselves when the files change) |
+| `hikari install` / `uninstall` | Copy the programs to `~/.local/bin` and add it to PATH, or undo that (`--system` for `/usr/local/bin`) |
 
 The HUD shows the time and date in your locale's format, a greeting, the orb,
 what Hikari heard or is saying, and a ruler marking how far through the day

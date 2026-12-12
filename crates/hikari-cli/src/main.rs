@@ -2,6 +2,7 @@
 
 mod control;
 mod doctor;
+mod install;
 mod style;
 
 use anyhow::Result;
@@ -95,6 +96,24 @@ enum Command {
     },
     /// Re-read hikari.toml and the theme files now.
     Reload,
+    /// Copy hikari, hikarid and hikari-shell into ~/.local/bin and put it on your PATH.
+    Install {
+        /// Install for every user in /usr/local/bin (run with sudo).
+        #[arg(long)]
+        system: bool,
+        /// Install into this folder instead.
+        #[arg(long, value_name = "DIR")]
+        prefix: Option<std::path::PathBuf>,
+    },
+    /// Remove the installed programs and the PATH lines (keeps settings and logs).
+    Uninstall {
+        /// Remove from /usr/local/bin (run with sudo).
+        #[arg(long)]
+        system: bool,
+        /// Remove from this folder instead.
+        #[arg(long, value_name = "DIR")]
+        prefix: Option<std::path::PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -132,6 +151,8 @@ fn main() -> Result<()> {
             Command::Demo => control::simple(&paths, Request::Demo).await,
             Command::Theme { id, session } => control::theme(&paths, id, session).await,
             Command::Reload => control::simple(&paths, Request::Reload).await,
+            Command::Install { system, prefix } => install::install(&paths, system, prefix).await,
+            Command::Uninstall { system, prefix } => install::uninstall(&paths, system, prefix).await,
             Command::Profile { json, cached, offline } => {
                 let profile = if cached {
                     hikari_detect::load_cache(&paths)
