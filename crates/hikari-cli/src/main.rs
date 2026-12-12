@@ -91,7 +91,7 @@ enum Command {
     },
     /// List microphones.
     Mics,
-    /// Try the speech engine: `hikari voice --check`, `--transcribe FILE.wav`, `--speak TEXT`.
+    /// Try the speech engine: `hikari voice --check`, `--mic [SECONDS]`, `--transcribe FILE.wav`, `--speak TEXT`.
     #[command(disable_help_flag = true)]
     Voice {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

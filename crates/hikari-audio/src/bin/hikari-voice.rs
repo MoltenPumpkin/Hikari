@@ -5,22 +5,24 @@
 //!
 //! ```text
 //! hikari-voice --check                 load every model and time it
+//! hikari-voice --mic [SECONDS]         live microphone test: level, wake word, text
 //! hikari-voice --transcribe FILE.wav   print what the recogniser hears
 //! hikari-voice --speak "TEXT" [--out FILE.wav]
 //! ```
 
 use hikari_audio::device::{Backend, MIC_RATE};
 use hikari_audio::engine::Detection;
-use hikari_audio::engine::{SpeechDetector, WakeWord};
+use hikari_audio::engine::{EarSettings, Ears, Heard, SpeechDetector, WakeWord};
 use hikari_audio::models::{KEYWORDS, VoiceDir};
 use hikari_audio::sherpa::{Kws, Vad};
 use hikari_audio::sound::{read_wav, resample, write_wav};
 use hikari_audio::worker::{self, default_threads};
 use hikari_core::config::{Config, VoiceConfig};
 use hikari_core::paths::Paths;
+use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn main() -> ExitCode {
     let paths = Paths::from_process_env();
@@ -38,6 +40,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("--check") => check(&cfg, &dir),
+        Some("--mic") => {
+            let seconds = args.get(1).and_then(|a| a.parse::<f32>().ok()).unwrap_or(30.0).clamp(1.0, 600.0);
+            mic_test(&cfg, &dir, seconds)
+        }
         Some("--transcribe") => match arg("--transcribe") {
             Some(file) => transcribe(&cfg, &dir, Path::new(&file)),
             None => usage(),
@@ -58,6 +64,8 @@ const HELP: &str = "\
 hikari-voice: Hikari's speech worker (started by hikarid)
 
   hikari-voice --check                  load every model and report timings
+  hikari-voice --mic [SECONDS]          live microphone test (30 s): shows the
+                                        level, the wake word and what was heard
   hikari-voice --transcribe FILE.wav    print what the recogniser hears
   hikari-voice --speak TEXT [--out FILE.wav]
                                         say TEXT, or write it to a file
@@ -256,4 +264,120 @@ fn speak(cfg: &VoiceConfig, dir: &VoiceDir, text: &str, out: Option<&Path>) -> E
             ExitCode::FAILURE
         }
     }
+}
+
+/// Listen to the microphone as the worker does, showing what happens.
+fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
+    let backend = match Backend::open() {
+        Ok(b) => b,
+        Err(e) => {
+            println!("Sound: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut mic = match backend.capture(&cfg.microphone) {
+        Ok(m) => m,
+        Err(e) => {
+            println!("Microphone: {e}");
+            println!("List the microphones with `hikari mics` and set voice.microphone in hikari.toml.");
+            return ExitCode::FAILURE;
+        }
+    };
+    let device = if cfg.microphone == "auto" { "default input" } else { cfg.microphone.as_str() };
+    println!("Microphone: {} {device}", backend.name());
+
+    let mut loaded = worker::load(cfg, dir);
+    for p in &loaded.problems {
+        println!("Problem: {p}");
+    }
+    let has_wake = loaded.wake.is_some();
+    let settings = EarSettings { max_request: Duration::from_secs_f32(cfg.max_request_s), ..EarSettings::default() };
+    let mut ears = loaded.vad.take().map(|vad| Ears::new(loaded.wake.take(), vad, settings));
+    let mut stt = loaded.stt.take();
+    match (&ears, has_wake) {
+        (Some(_), true) => println!("Say \"Hikari\", then a request, for example \"Hikari, what time is it?\""),
+        (Some(_), false) => println!("The wake word model is missing, so only the level is shown."),
+        (None, _) => println!("The speech models are missing (run install.sh), so only the level is shown."),
+    }
+    println!("Listening for {seconds:.0} s. Press Ctrl+C to stop.\n");
+
+    let live = std::io::stdout().is_terminal();
+    let chunk = 512;
+    let total = (seconds * MIC_RATE as f32) as usize;
+    let mut buf = vec![0.0f32; chunk];
+    let (mut read, mut loudest, mut since_draw, mut peak) = (0usize, f32::MIN, 0usize, 0.0f32);
+    let (mut wakes, mut heard) = (0, 0);
+    let clear = |live: bool| {
+        if live {
+            print!("\r{:70}\r", "");
+        }
+    };
+    while read < total {
+        if let Err(e) = mic.read(&mut buf) {
+            clear(live);
+            println!("Microphone stopped: {e}");
+            return ExitCode::FAILURE;
+        }
+        read += chunk;
+        let db = dbfs(&buf);
+        loudest = loudest.max(db);
+        peak = peak.max(db);
+        since_draw += chunk;
+        if live && since_draw >= MIC_RATE as usize / 10 {
+            let filled = ((peak + 60.0) / 50.0 * 30.0).clamp(0.0, 30.0) as usize;
+            print!("\r  level {:>6.1} dBFS  [{}{}]", peak, "#".repeat(filled), ".".repeat(30 - filled));
+            let _ = std::io::stdout().flush();
+            since_draw = 0;
+            peak = f32::MIN;
+        }
+        let Some(ears) = ears.as_mut() else { continue };
+        for event in ears.feed(&buf) {
+            match event {
+                Heard::Wake => {
+                    wakes += 1;
+                    clear(live);
+                    println!("  heard \"Hikari\" at {:.1} s; listening for the request", read as f32 / MIC_RATE as f32);
+                }
+                Heard::Nothing { .. } => {
+                    clear(live);
+                    println!("  no request followed");
+                }
+                Heard::Utterance { audio, .. } => {
+                    clear(live);
+                    match stt.as_mut().map(|(_, lazy)| lazy.get().and_then(|r| r.transcribe(&audio))) {
+                        Some(Ok(text)) => {
+                            heard += 1;
+                            println!(
+                                "  heard: {}",
+                                if text.trim().is_empty() { "(nothing clear)" } else { text.trim() }
+                            );
+                        }
+                        Some(Err(e)) => println!("  speech recognition failed: {e}"),
+                        None => {
+                            println!("  ({:.1} s of speech; no recogniser installed)", audio.len() as f32 / 16000.0)
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    clear(live);
+    println!("Loudest sound: {loudest:.1} dBFS.");
+    if loudest < -50.0 {
+        println!("That is near silence: the microphone is probably muted, turned down, or the wrong one.");
+        println!("Check the input in Sound settings, or list them with `hikari mics` and set voice.microphone.");
+    } else if has_wake && wakes == 0 {
+        println!("Sound came through, but \"Hikari\" was never recognised. Try saying it clearly,");
+        println!("or raise voice.wake_sensitivity in hikari.toml (now {:.2}; up to 1.0).", cfg.wake_sensitivity);
+    } else if wakes > 0 && heard == 0 {
+        println!("The wake word worked, but no request was recognised.");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Loudness of a chunk, in dB relative to full scale.
+fn dbfs(samples: &[f32]) -> f32 {
+    let mean = samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32;
+    10.0 * mean.max(1e-10).log10()
 }

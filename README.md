@@ -113,7 +113,7 @@ nothing you say leaves it.
 | `hikari hush` | Stop talking and silence alarms |
 | `hikari commands` | Every command with example phrases (`hikari commands timer` to filter) |
 | `hikari mics` | List microphones, for `voice.microphone` |
-| `hikari voice` | Load every speech model and report how long each takes, and test the microphone (`hikari voice --transcribe file.wav`, `--speak "text"`) |
+| `hikari voice` | Load every speech model and report how long each takes (`--mic` for a live microphone test showing the level, the wake word and what was heard; `--transcribe file.wav`; `--speak "text"`) |
 
 The 72 built-in commands cover the time and date, time zones, timers, alarms,
 reminders, a stopwatch, arithmetic and unit conversion, volume and the
