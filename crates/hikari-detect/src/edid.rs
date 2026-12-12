@@ -37,7 +37,7 @@ impl Edid {
         let mut serial_text = None;
         let mut preferred = None;
         let mut size_mm = (u32::from(b[21]) * 10, u32::from(b[22]) * 10);
-        for d in b[54..126].chunks_exact(18) {
+        for d in b[54..126].as_chunks::<18>().0 {
             if d[0] == 0 && d[1] == 0 {
                 let text = || -> Option<String> {
                     let raw: Vec<u8> = d[5..18].iter().copied().take_while(|&c| c != 0x0A).collect();

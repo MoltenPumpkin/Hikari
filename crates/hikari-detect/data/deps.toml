@@ -156,7 +156,8 @@ purpose = "Screenshots and screen recording on Hyprland"
 level = "recommended"
 when = { desktop = ["hyprland"] }
 check = { paths = ["/usr/share/xdg-desktop-portal/portals/hyprland.portal"] }
-packages = { dnf = ["xdg-desktop-portal-hyprland"], pacman = ["xdg-desktop-portal-hyprland"], zypper = ["xdg-desktop-portal-hyprland"], apk = ["xdg-desktop-portal-hyprland"], xbps = ["xdg-desktop-portal-hyprland"], emerge = ["gui-libs/xdg-desktop-portal-hyprland"], nix = ["xdg-desktop-portal-hyprland"] }
+notes = { dnf = "Fedora does not package it; install it from the same COPR repository that provides Hyprland.", apt = "Install it from the same source that provides Hyprland." }
+packages = { pacman = ["xdg-desktop-portal-hyprland"], zypper = ["xdg-desktop-portal-hyprland"], apk = ["xdg-desktop-portal-hyprland"], xbps = ["xdg-desktop-portal-hyprland"], emerge = ["gui-libs/xdg-desktop-portal-hyprland"], nix = ["xdg-desktop-portal-hyprland"] }
 
 [[dep]]
 id = "portal-wlr"
