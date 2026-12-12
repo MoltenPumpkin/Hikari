@@ -33,10 +33,33 @@ battery_fps = 10          # the same, on battery
 active_fps = 60           # while listening, speaking or animating
 # opacity = 0.9           # glass opacity, overriding the theme (needs a compositor)
 clock_seconds = true
+
+[voice]
+enabled = true            # false: no listening or speaking, typed commands only
+microphone = "auto"       # "auto" follows the system default; or a name from `hikari mics`
+speaker = "auto"
+wake_sensitivity = 0.5    # 0 (strict, fewer false wakes) to 1 (eager)
+stt_model = "auto"        # or a folder in ~/.local/share/hikari/voice/stt
+tts_voice = "auto"        # or a folder in ~/.local/share/hikari/voice/tts
+speech_rate = 1.0         # 0.5 to 2
+speak_replies = true      # false: show replies without speaking them
+end_silence_ms = 800      # the pause that ends a request
+max_request_s = 12        # the longest request
+answer_window_s = 6       # how long a yes/no question waits without the wake word
+unload_after_s = 300      # free the recogniser's memory after this long idle (0: keep it)
+threads = 0               # threads for the speech models; 0 picks for your CPU
 ```
+
+Changing anything under `[voice]` restarts the speech worker by itself.
 
 Text in the HUD follows your desktop's text-size setting (Cinnamon and GNOME
 "text scaling factor").
+
+## Commands
+
+Your own commands go in `~/.config/hikari/commands/*.toml`; see
+[commands.md](commands.md). They reload when you save the file, and
+`hikari status` lists any mistakes.
 
 ## Themes
 

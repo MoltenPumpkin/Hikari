@@ -83,7 +83,7 @@ async fn client(daemon: Arc<Daemon>, mut stream: UnixStream) -> io::Result<()> {
                 .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no request"))??
                 .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "closed before request"))?;
             tracing::debug!("request: {req:?}");
-            let reply = daemon.handle(req);
+            let reply = daemon.handle(req).await;
             ipc::write_frame(&mut stream, &reply).await
         }
         Role::Shell => shell_session(daemon, stream).await,

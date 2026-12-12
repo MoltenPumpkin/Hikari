@@ -7,7 +7,10 @@ Answers to open questions, recorded so later phases follow them.
 | Wake word | Every command that starts from silence needs "Hikari". One utterance may hold several commands. |
 | Follow-up window | For about 6 s after Hikari asks a yes/no question, or while the boot sequence runs, "yes", "no", "cancel" and "skip" work without the wake word. |
 | Claude model | `claude-sonnet-5-5` by default (configurable). "Ask Opus …" uses `claude-opus-5-5` for that one request only. |
-| Speech model memory | The Whisper model unloads when idle so Hikari stays under 400 MB. Reloading must cost no perceptible time: the wake-word detector is always loaded, the model starts loading the moment the wake word fires (while you are still talking), captured audio is buffered until it is ready, and the model file stays in the page cache. |
+| Speech engine | sherpa-onnx's C API, opened at run time from `~/.local/share/hikari/voice/runtime` (downloaded by install.sh with pinned checksums), so building needs no C++ toolchain. One runtime covers the keyword spotter, Silero VAD, Moonshine or Whisper, and Piper voices. It runs in a separate `hikari-voice` process so a fault there cannot stop the daemon. sherpa-onnx 2 dropped its bundled espeak-ng, so Piper voices get their phonemes from the system's `libespeak-ng.so.1`, also opened at run time. |
+| Audio I/O | `libpulse-simple` (PulseAudio or PipeWire's PulseAudio server), falling back to ALSA, both opened at run time. |
+| Router confidence | High at 0.8 and up with a 0.04 lead over the runner-up: run (or confirm if marked). Medium from 0.55: "Did you mean …?". Below: "not sure" now, Claude in phase 7. |
+| Speech model memory | The recogniser unloads when idle so Hikari stays under 400 MB. Reloading must cost no perceptible time: the wake-word detector is always loaded, the model starts loading the moment the wake word fires (while you are still talking), captured audio is buffered until it is ready, and the model file stays in the page cache. |
 | Calendar | None. Calendar widgets and commands are left out unless a source is configured later. |
 | Display scale | Cinnamon/GNOME text scaling is kept separate from UI scale. Hikari's HUD follows both: UI scale for layout, text size for type. |
 | License | MIT OR Apache-2.0. |

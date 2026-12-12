@@ -111,6 +111,22 @@ check = { paths = ["/usr/share/alsa/alsa.conf.d/99-pipewire-default.conf", "/etc
 packages = { apt = ["pipewire-alsa"], dnf = ["pipewire-alsa"], pacman = ["pipewire-alsa"], zypper = ["pipewire-alsa"], apk = ["pipewire-alsa"], xbps = ["alsa-pipewire"], emerge = ["media-video/pipewire"] }
 notes = { nix = "Set services.pipewire.alsa.enable = true in configuration.nix.", xbps = "Then link the config: see the Void handbook's PipeWire page." }
 
+[[dep]]
+id = "libpulse"
+name = "PulseAudio client library"
+purpose = "Low-latency microphone and speaker access through PipeWire or PulseAudio (ALSA is used otherwise)"
+level = "recommended"
+check = { libs = ["libpulse-simple.so.0"] }
+packages = { apt = ["libpulse0"], dnf = ["pulseaudio-libs"], pacman = ["libpulse"], zypper = ["libpulse0"], apk = ["libpulse"], xbps = ["libpulseaudio"], emerge = ["media-libs/libpulse"], nix = ["libpulseaudio"] }
+
+[[dep]]
+id = "espeak-ng"
+name = "espeak-ng"
+purpose = "Turning text into speech sounds for Hikari's voice"
+level = "recommended"
+check = { libs = ["libespeak-ng.so.1"] }
+packages = { apt = ["libespeak-ng1"], dnf = ["espeak-ng"], pacman = ["espeak-ng"], zypper = ["libespeak-ng1"], apk = ["espeak-ng"], xbps = ["espeak-ng"], emerge = ["app-accessibility/espeak-ng"], nix = ["espeak-ng"] }
+
 # ------------------------------------------------------------------ desktop integration
 
 [[dep]]
@@ -277,29 +293,11 @@ notes = { other = "Install Rust with rustup: curl --proto '=https' --tlsv1.2 -sS
 [[dep]]
 id = "c-toolchain"
 name = "C/C++ compiler and make"
-purpose = "Building whisper.cpp for speech-to-text"
+purpose = "Linking Rust programs (Rust uses the system linker)"
 level = "required"
 stage = "build"
 check = { bins = ["c++", "g++", "clang++"] }
 packages = { apt = ["build-essential"], dnf = ["gcc", "gcc-c++", "make"], pacman = ["base-devel"], zypper = ["gcc", "gcc-c++", "make"], apk = ["build-base"], xbps = ["base-devel"], emerge = ["sys-devel/gcc"], nix = ["gcc"] }
-
-[[dep]]
-id = "cmake"
-name = "CMake"
-purpose = "Building whisper.cpp for speech-to-text"
-level = "required"
-stage = "build"
-check = { bins = ["cmake"] }
-packages = { apt = ["cmake"], dnf = ["cmake"], pacman = ["cmake"], zypper = ["cmake"], apk = ["cmake"], xbps = ["cmake"], emerge = ["dev-build/cmake"], nix = ["cmake"] }
-
-[[dep]]
-id = "libclang"
-name = "Clang and libclang"
-purpose = "Generating bindings to whisper.cpp"
-level = "required"
-stage = "build"
-check = { bins = ["clang"] }
-packages = { apt = ["clang", "libclang-dev"], dnf = ["clang", "clang-devel"], pacman = ["clang"], zypper = ["clang", "clang-devel"], apk = ["clang-dev"], xbps = ["clang"], emerge = ["llvm-core/clang"], nix = ["clang"] }
 
 [[dep]]
 id = "pkg-config"
@@ -309,33 +307,6 @@ level = "required"
 stage = "build"
 check = { bins = ["pkg-config", "pkgconf"] }
 packages = { apt = ["pkg-config"], dnf = ["pkgconf-pkg-config"], pacman = ["pkgconf"], zypper = ["pkg-config"], apk = ["pkgconf"], xbps = ["pkg-config"], emerge = ["dev-util/pkgconf"], nix = ["pkg-config"] }
-
-[[dep]]
-id = "alsa-headers"
-name = "ALSA development headers"
-purpose = "Building audio capture"
-level = "required"
-stage = "build"
-check = { paths = ["/usr/include/alsa/asoundlib.h"] }
-packages = { apt = ["libasound2-dev"], dnf = ["alsa-lib-devel"], pacman = ["alsa-lib"], zypper = ["alsa-devel"], apk = ["alsa-lib-dev"], xbps = ["alsa-lib-devel"], emerge = ["media-libs/alsa-lib"], nix = ["alsa-lib"] }
-
-[[dep]]
-id = "vulkan-headers"
-name = "Vulkan development files"
-purpose = "Building GPU speech-to-text"
-level = "recommended"
-stage = "build"
-check = { paths = ["/usr/include/vulkan/vulkan.h"] }
-packages = { apt = ["libvulkan-dev"], dnf = ["vulkan-headers", "vulkan-loader-devel"], pacman = ["vulkan-headers"], zypper = ["vulkan-devel"], apk = ["vulkan-headers", "vulkan-loader-dev"], xbps = ["Vulkan-Headers", "vulkan-loader-devel"], emerge = ["dev-util/vulkan-headers"], nix = ["vulkan-headers"] }
-
-[[dep]]
-id = "glslc"
-name = "glslc shader compiler"
-purpose = "Building GPU speech-to-text"
-level = "recommended"
-stage = "build"
-check = { bins = ["glslc"] }
-packages = { apt = ["glslc"], dnf = ["glslc"], pacman = ["shaderc"], zypper = ["shaderc"], apk = ["shaderc"], xbps = ["shaderc"], emerge = ["media-libs/shaderc"], nix = ["shaderc"] }
 
 [[dep]]
 id = "git"

@@ -16,7 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The programs that make up Hikari.
-pub const PROGRAMS: [&str; 3] = ["hikari", "hikarid", "hikari-shell"];
+pub const PROGRAMS: [&str; 4] = ["hikari", "hikarid", "hikari-shell", "hikari-voice"];
 
 const BEGIN: &str = "# >>> hikari >>>";
 const END: &str = "# <<< hikari <<<";
@@ -158,7 +158,7 @@ pub async fn install(paths: &Paths, system: bool, prefix: Option<PathBuf>) -> Re
                 format!("cannot write {}{}", dest.join(p).display(), if system { " (try sudo)" } else { "" })
             })?;
         }
-        println!("{} installed hikari, hikarid and hikari-shell in {}", ok("✓"), dest.display());
+        println!("{} installed hikari, hikarid, hikari-shell and hikari-voice in {}", ok("✓"), dest.display());
         // A running daemon keeps the old copy; restart it from the new one.
         if let Some(visible) = was_running {
             control::stop(paths).await?;

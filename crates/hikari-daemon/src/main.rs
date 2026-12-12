@@ -21,6 +21,9 @@ struct Args {
     /// Keep the HUD hidden at start.
     #[arg(long)]
     hidden: bool,
+    /// Do not start the speech worker (typed commands only).
+    #[arg(long)]
+    no_voice: bool,
     /// Never use the network during detection.
     #[arg(long)]
     offline: bool,
@@ -51,6 +54,9 @@ fn main() -> anyhow::Result<()> {
         },
         detect: true,
         network: !args.offline,
+        voice: !args.no_voice,
+        voice_program: None,
+        schedule: true,
     };
     tracing::info!("hikarid {} starting", env!("CARGO_PKG_VERSION"));
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;

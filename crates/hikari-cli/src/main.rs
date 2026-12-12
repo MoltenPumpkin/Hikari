@@ -4,6 +4,7 @@ mod control;
 mod doctor;
 mod install;
 mod style;
+mod talk;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -62,7 +63,41 @@ enum Command {
     Hide,
     /// Show or hide the HUD. Bind this to a key, e.g. Super+H.
     Toggle,
-    /// Set the orb's state by hand (until the voice loop arrives in phase 3).
+    /// Tell Hikari something, as if said after "Hikari": `hikari say what time is it`.
+    Say {
+        /// The words.
+        #[arg(required = true, trailing_var_arg = true)]
+        words: Vec<String>,
+        /// Show the answer without speaking it.
+        #[arg(long, short)]
+        quiet: bool,
+    },
+    /// Say something aloud in Hikari's voice.
+    Speak {
+        #[arg(required = true, trailing_var_arg = true)]
+        words: Vec<String>,
+    },
+    /// Listen for a request now, without the wake word. Bind this to a key.
+    Listen,
+    /// Stop talking and silence any alarm.
+    Hush,
+    /// List the commands Hikari understands.
+    Commands {
+        /// Only commands matching this word.
+        query: Option<String>,
+        /// Show every example phrase.
+        #[arg(long)]
+        all: bool,
+    },
+    /// List microphones.
+    Mics,
+    /// Try the speech engine: `hikari voice --check`, `--transcribe FILE.wav`, `--speak TEXT`.
+    #[command(disable_help_flag = true)]
+    Voice {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Set the orb's state by hand (for testing themes).
     Orb {
         /// idle, listening, thinking or speaking.
         state: VoicePhase,
@@ -96,7 +131,7 @@ enum Command {
     },
     /// Re-read hikari.toml and the theme files now.
     Reload,
-    /// Copy hikari, hikarid and hikari-shell into ~/.local/bin and put it on your PATH.
+    /// Copy hikari, hikarid, hikari-shell and hikari-voice into ~/.local/bin and put them on your PATH.
     Install {
         /// Install for every user in /usr/local/bin (run with sudo).
         #[arg(long)]
@@ -149,6 +184,13 @@ fn main() -> Result<()> {
             Command::Orb { state, claude, level } => control::orb(&paths, state, claude, level).await,
             Command::Caption { text, heard, claude } => control::caption(&paths, text, heard, claude).await,
             Command::Demo => control::simple(&paths, Request::Demo).await,
+            Command::Say { words, quiet } => talk::say(&paths, words, quiet).await,
+            Command::Speak { words } => talk::simple(&paths, Request::Speak { text: words.join(" ") }).await,
+            Command::Listen => talk::simple(&paths, Request::Listen).await,
+            Command::Hush => talk::simple(&paths, Request::Hush).await,
+            Command::Commands { query, all } => talk::commands(&paths, query, all).await,
+            Command::Mics => talk::mics(),
+            Command::Voice { args } => talk::voice(if args.is_empty() { vec!["--check".into()] } else { args }),
             Command::Theme { id, session } => control::theme(&paths, id, session).await,
             Command::Reload => control::simple(&paths, Request::Reload).await,
             Command::Install { system, prefix } => install::install(&paths, system, prefix).await,

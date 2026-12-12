@@ -1,14 +1,17 @@
 //! The daemon's shared state and everything that changes it.
 
+use crate::conversation::{Conversation, Source};
+use hikari_commands::Context;
+use hikari_commands::schedule::Schedule;
 use hikari_core::config::{self, Config};
 use hikari_core::ipc::{
-    Caption, ClockFacts, Reply, Request, SessionFacts, ShellSetup, ShellStatus, Status, ThemeSummary, ToShell,
-    VoiceState,
+    Caption, CaptionKind, ClockFacts, Reply, Request, SessionFacts, ShellSetup, ShellStatus, Speaker, Status,
+    ThemeSummary, ToShell, VoiceState,
 };
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
 use hikari_core::theme::{Themes, normalize_id};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tokio::sync::{broadcast, watch};
 use tokio::task::AbortHandle;
@@ -38,6 +41,10 @@ pub struct Daemon {
     /// Messages for every connected shell.
     pub to_shells: broadcast::Sender<ToShell>,
     pub shutdown: watch::Sender<bool>,
+    /// Bumped whenever the settings are reloaded.
+    pub settings: watch::Sender<u64>,
+    /// Commands, questions and the speech worker.
+    pub talk: Arc<Conversation>,
 }
 
 impl Daemon {
@@ -65,9 +72,19 @@ impl Daemon {
         for w in inner.config_warnings.iter().chain(&inner.setup_warnings) {
             tracing::warn!("{w}");
         }
+        let ctx = Context {
+            profile: Arc::new(inner.profile.clone()),
+            themes: inner.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect(),
+        };
+        let schedule = Arc::new(Schedule::load(Some(&paths.state.join("schedule.json"))));
+        let talk = Arc::new(Conversation::new(&paths.config.join("commands"), schedule, ctx));
+        for w in talk.warnings() {
+            tracing::warn!("{w}");
+        }
         let (to_shells, _) = broadcast::channel(256);
         let (shutdown, _) = watch::channel(false);
-        Self { paths, started: Instant::now(), inner: Mutex::new(inner), to_shells, shutdown }
+        let (settings, _) = watch::channel(0);
+        Self { paths, started: Instant::now(), inner: Mutex::new(inner), to_shells, shutdown, settings, talk }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -131,7 +148,10 @@ impl Daemon {
         inner.config_warnings = loaded.warnings;
         inner.themes = themes;
         self.refresh_setup(&mut inner);
-        tracing::info!("reloaded settings and themes");
+        drop(inner);
+        self.talk.reload_commands(&self.paths.config.join("commands"));
+        self.settings.send_modify(|n| *n += 1);
+        tracing::info!("reloaded settings, themes and commands");
     }
 
     pub fn set_shell_status(&self, status: ShellStatus) {
@@ -169,6 +189,8 @@ impl Daemon {
         let mut warnings = inner.config_warnings.clone();
         warnings.extend(inner.themes.errors.iter().map(|e| e.to_string()));
         warnings.extend(inner.setup_warnings.iter().cloned());
+        warnings.extend(self.talk.warnings());
+        warnings.extend(self.talk.voice.warnings().into_iter().map(|w| format!("voice: {w}")));
         Status {
             version: env!("CARGO_PKG_VERSION").into(),
             pid: std::process::id(),
@@ -185,12 +207,54 @@ impl Daemon {
                 }
             }),
             voice: inner.voice,
+            voice_engine: self.talk.voice.status(),
+            commands: self.talk.command_count(),
             warnings,
         }
     }
 
-    /// Handle one CLI request.
-    pub fn handle(self: &std::sync::Arc<Self>, req: Request) -> Reply {
+    /// Handle one CLI request, including those that run commands.
+    pub async fn handle(self: &Arc<Self>, req: Request) -> Reply {
+        match req {
+            Request::Say { text, speak } => {
+                let source = Source::Typed { speak };
+                self.set_caption(Some(Caption {
+                    text: text.clone(),
+                    kind: CaptionKind::Heard,
+                    speaker: Speaker::Hikari,
+                }));
+                let answer = self.talk.respond(self, &text, source).await;
+                self.talk.deliver(self, &answer, source);
+                Reply::Answer(answer)
+            }
+            Request::Speak { text } => {
+                if self.talk.voice.speak(&text).is_some() {
+                    self.set_caption(Some(Caption { text, kind: CaptionKind::Said, speaker: Speaker::Hikari }));
+                    Reply::Done("speaking".into())
+                } else {
+                    Reply::Failed(format!("Hikari cannot speak: the speech worker is {}", self.talk.voice.status()))
+                }
+            }
+            Request::Listen => {
+                let seconds = self.lock().config.voice.max_request_s.min(8.0);
+                if self.talk.voice.send(hikari_audio::Request::Listen { seconds }) {
+                    self.set_visible(true);
+                    Reply::Done("listening".into())
+                } else {
+                    Reply::Failed(format!("Hikari cannot listen: the speech worker is {}", self.talk.voice.status()))
+                }
+            }
+            Request::Hush => {
+                self.talk.stop_everything();
+                Reply::Done("quiet".into())
+            }
+            Request::Commands { query } => Reply::Commands(self.talk.list(query.as_deref())),
+            other => self.handle_now(other),
+        }
+    }
+
+    /// Handle a request that needs no waiting.
+    pub fn handle_now(self: &Arc<Self>, req: Request) -> Reply {
         match req {
             Request::Status => Reply::Status(Box::new(self.status())),
             Request::Show | Request::Hide | Request::Toggle => {
@@ -265,6 +329,11 @@ impl Daemon {
                 let _ = self.shutdown.send(true);
                 Reply::Done("Hikari is stopping".into())
             }
+            Request::Say { .. }
+            | Request::Speak { .. }
+            | Request::Listen
+            | Request::Hush
+            | Request::Commands { .. } => Reply::Failed("this request needs the full handler".into()),
         }
     }
 }

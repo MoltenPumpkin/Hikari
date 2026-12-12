@@ -6,10 +6,12 @@
 //! `hikari-shell` UI process and restarts it if it crashes, and answers the
 //! `hikari` CLI over a Unix socket.
 
+pub mod conversation;
 pub mod demo;
 pub mod server;
 pub mod state;
 pub mod supervisor;
+pub mod voice;
 
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
@@ -36,6 +38,12 @@ pub struct Options {
     pub detect: bool,
     /// Allow network lookups during detection (IP geolocation).
     pub network: bool,
+    /// Start the speech worker (when `voice.enabled`).
+    pub voice: bool,
+    /// The worker program; found next to hikarid when `None`.
+    pub voice_program: Option<PathBuf>,
+    /// Ring timers, alarms and reminders.
+    pub schedule: bool,
 }
 
 /// An exclusive lock showing a daemon is running for this user.
@@ -75,6 +83,12 @@ pub async fn run(opts: Options, profile: Option<SystemProfile>) -> anyhow::Resul
         tokio::spawn(hotplug(daemon.clone(), host.clone()));
     }
     tokio::spawn(watch_files(daemon.clone()));
+    if opts.schedule {
+        tokio::spawn(ring_due_items(daemon.clone()));
+    }
+    let voice = opts.voice.then(|| {
+        tokio::spawn(voice::supervise(daemon.clone(), opts.voice_program.clone().unwrap_or_else(voice::find_worker)))
+    });
 
     let supervisor = if !opts.shell {
         daemon.set_shell_status(hikari_core::ipc::ShellStatus::Off("started with --no-shell".into()));
@@ -97,6 +111,9 @@ pub async fn run(opts: Options, profile: Option<SystemProfile>) -> anyhow::Resul
     let _ = daemon.shutdown.send(true);
     if let Some(s) = supervisor {
         let _ = tokio::time::timeout(Duration::from_secs(5), s).await;
+    }
+    if let Some(v) = voice {
+        let _ = tokio::time::timeout(Duration::from_secs(4), v).await;
     }
     let _ = server.await;
     let _ = std::fs::remove_file(opts.paths.socket());
@@ -156,11 +173,23 @@ async fn hotplug(daemon: Arc<Daemon>, host: Host) {
     }
 }
 
+/// Timers, alarms and reminders: wait for each to fall due, then ring it.
+async fn ring_due_items(daemon: Arc<Daemon>) {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let schedule = daemon.talk.commands.schedule.clone();
+    tokio::spawn(async move { schedule.run(tx).await });
+    while let Some(item) = rx.recv().await {
+        daemon.talk.fire(&daemon, item).await;
+    }
+}
+
 /// A cheap fingerprint of the settings files: (path, modified, length).
 fn fingerprint(paths: &Paths) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
     let mut files = vec![paths.config_file()];
-    if let Ok(entries) = std::fs::read_dir(paths.themes()) {
-        files.extend(entries.flatten().map(|e| e.path()));
+    for dir in [paths.themes(), paths.config.join("commands")] {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            files.extend(entries.flatten().map(|e| e.path()));
+        }
     }
     files.sort();
     files
@@ -174,7 +203,7 @@ fn fingerprint(paths: &Paths) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
         .collect()
 }
 
-/// Reload when hikari.toml or a theme file changes. Polling two small
+/// Reload when hikari.toml, a theme or a command file changes. Polling two small
 /// directories every second costs nothing measurable and needs no inotify.
 async fn watch_files(daemon: Arc<Daemon>) {
     let mut last = fingerprint(&daemon.paths);

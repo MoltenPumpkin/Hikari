@@ -133,6 +133,25 @@ impl Commands {
         self.ctx.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Show a desktop notification; `urgent` keeps it on screen until dismissed.
+    pub async fn notify(&self, summary: &str, body: &str, urgent: bool) -> Result<(), String> {
+        let conn = self.buses.session().await?;
+        let mut hints = std::collections::HashMap::new();
+        hints.insert("urgency", zbus::Variant::U8(if urgent { 2 } else { 1 }));
+        let actions: Vec<&str> = Vec::new();
+        let body = ("Hikari", 0u32, "alarm-symbolic", summary, body, actions, hints, -1i32);
+        bus::call(
+            conn,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            &body,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Re-read the installed apps (after installing or removing one).
     pub fn reload_apps(&self) {
         *self.apps.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(apps::Index::load(&apps::dirs()));
@@ -176,7 +195,12 @@ impl Commands {
         let label = tidy_label(&item.label);
         match item.kind {
             Kind::Timer if !label.is_empty() => format!("Your {label} timer is done."),
-            Kind::Timer => format!("Your {} timer is done.", say_duration(item.total_s).replace(" and ", " ")),
+            Kind::Timer => {
+                // "a 5 minute timer", "a 1 hour 30 minute timer".
+                let d = say_duration(item.total_s).replace(" and ", " ");
+                let d = d.replace("hours", "hour").replace("minutes", "minute").replace("seconds", "second");
+                format!("Your {d} timer is done.")
+            }
             Kind::Alarm => {
                 let t = speech::clock(&self.now(), self.h24());
                 if label.is_empty() {
@@ -198,7 +222,7 @@ impl Commands {
         let r = self.builtin(router, spec.handler(), m).await;
         match r {
             Ok(r) => r,
-            Err(e) => Response::fail(sentence(&e)),
+            Err(e) => Response::fail(failure(&e)),
         }
     }
 
@@ -979,6 +1003,25 @@ fn tidy_label(l: &str) -> String {
     l.strip_prefix("the ").or_else(|| l.strip_prefix("my ")).unwrap_or(l).to_string()
 }
 
+/// A handler's error as something to say: its own words when it speaks as
+/// Hikari ("I couldn't find…"), else wrapped. Always one full sentence.
+pub fn failure(e: &str) -> String {
+    let e = e.trim().trim_end_matches('.');
+    let text = if e.starts_with("I ") || e.starts_with("I'") || e.starts_with("There ") {
+        sentence(e)
+    } else {
+        let mut c = e.chars();
+        let lower: String = match c.next() {
+            // Keep acronyms ("ALSA …") as they are.
+            Some(f) if !c.clone().next().is_some_and(char::is_uppercase) => f.to_lowercase().chain(c).collect(),
+            Some(f) => std::iter::once(f).chain(c).collect(),
+            None => "something went wrong".into(),
+        };
+        format!("Sorry, that didn't work: {lower}")
+    };
+    if text.ends_with(['.', '!', '?']) { text } else { format!("{text}.") }
+}
+
 /// "call my mum" → "call your mum": reminders are read back to you.
 pub fn second_person(text: &str) -> String {
     text.split_whitespace()
@@ -1091,5 +1134,25 @@ mod tests {
         assert_eq!(article(4), "a");
         assert_eq!(tidy_cpu("13th Gen Intel(R) Core(TM) i5-1334U"), "an Intel Core i5-1334U");
         assert_eq!(stopwatch_text(12_340), "12.3 seconds");
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::failure;
+
+    #[test]
+    fn failures_are_sentences() {
+        assert_eq!(
+            failure("the system bus is not reachable"),
+            "Sorry, that didn't work: the system bus is not reachable."
+        );
+        assert_eq!(
+            failure("The system bus is not reachable"),
+            "Sorry, that didn't work: the system bus is not reachable."
+        );
+        assert_eq!(failure("ALSA: no card"), "Sorry, that didn't work: ALSA: no card.");
+        assert_eq!(failure("I couldn't find an app called zork"), "I couldn't find an app called zork.");
+        assert_eq!(failure("which app?"), "Sorry, that didn't work: which app?");
     }
 }

@@ -19,6 +19,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - name: Shell scripts
+        run: shellcheck -s sh install.sh scripts/*.sh
       # RUSTFLAGS only covers compiler warnings; this also fails on cargo's
       # own (manifest) warnings, such as an unused workspace dependency.
       - name: Clippy, with no warnings of any kind

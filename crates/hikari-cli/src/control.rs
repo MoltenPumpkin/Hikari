@@ -173,6 +173,8 @@ pub fn render_status(s: &Status, paths: &Paths) -> String {
     row(&mut out, "Theme", s.theme.clone());
     let speaker = if s.voice.speaker == Speaker::Claude { " (Claude)" } else { "" };
     row(&mut out, "Orb", format!("{}{speaker}", s.voice.phase.as_str()));
+    row(&mut out, "Voice", s.voice_engine.clone());
+    row(&mut out, "Commands", format!("{} loaded", s.commands));
     row(&mut out, "Settings", dim(&paths.config_file().display().to_string()));
     row(&mut out, "Logs", dim(&paths.logs().display().to_string()));
     if !s.warnings.is_empty() {

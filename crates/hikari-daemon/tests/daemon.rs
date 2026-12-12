@@ -56,7 +56,15 @@ async fn start(dir: &Path) -> (Paths, tokio::task::JoinHandle<anyhow::Result<()>
         visible: Some(true),
         detect: false,
         network: false,
+        voice: false,
+        voice_program: None,
+        schedule: false,
     };
+    launch(opts).await
+}
+
+async fn launch(opts: Options) -> (Paths, tokio::task::JoinHandle<anyhow::Result<()>>) {
+    let paths = opts.paths.clone();
     let handle = tokio::spawn(hikari_daemon::run(opts, Some(profile())));
     for _ in 0..100 {
         if UnixStream::connect(paths.socket()).await.is_ok() {
@@ -157,4 +165,179 @@ fn only_one_daemon_per_user() {
     assert!(hikari_daemon::InstanceLock::acquire(&paths).unwrap().is_none());
     drop(first);
     assert!(hikari_daemon::InstanceLock::acquire(&paths).unwrap().is_some());
+}
+
+async fn say(paths: &Paths, text: &str) -> ipc::Answer {
+    match ask(paths, Request::Say { text: text.into(), speak: false }).await {
+        Reply::Answer(a) => a,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn typed_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (paths, handle) = start(dir.path()).await;
+
+    let a = say(&paths, "Hikari, what is 12 times 3").await;
+    assert_eq!(a.say, "12 times 3 is 36.", "{a:?}");
+    assert!(a.ok && !a.question);
+
+    // Several commands in one sentence, with a timer that persists.
+    let a = say(&paths, "set a timer for 5 minutes and what's 2 plus 2").await;
+    assert!(a.say.contains("5 minutes") && a.say.contains('4'), "{a:?}");
+    assert!(dir.path().join(".local/state/hikari/schedule.json").is_file());
+
+    // Destructive commands ask first; "no" leaves them undone.
+    let a = say(&paths, "shut down the computer").await;
+    assert!(a.question, "{a:?}");
+    assert_eq!(a.say, "Shut down the computer now?");
+    let a = say(&paths, "no").await;
+    assert_eq!(a.say, "Okay, I won't.");
+
+    // A question in the middle of several commands holds the rest until answered.
+    let a = say(&paths, "lock the screen and then what is 10 divided by 4").await;
+    assert_eq!(a.say, "Lock the screen?", "{a:?}");
+    let a = say(&paths, "skip").await;
+    assert!(a.say.ends_with("is 2.5."), "{a:?}");
+
+    // Cancel drops everything that was waiting.
+    say(&paths, "log out and what time is it").await;
+    assert_eq!(say(&paths, "cancel").await.say, "Okay, cancelled.");
+
+    // A new request instead of an answer replaces the question.
+    say(&paths, "restart the computer").await;
+    assert!(say(&paths, "what is 1 plus 1").await.say.ends_with("is 2."));
+
+    // Unknown requests, the bare wake word, and "say that again".
+    let a = say(&paths, "write me a sonnet about lighthouses").await;
+    assert!(a.say.starts_with("I'm not sure how to do that on my own"), "{a:?}");
+    assert!(!a.say.starts_with("Claude says"));
+    let a = say(&paths, "Hikari").await;
+    assert_eq!(a.say, "Yes?");
+    assert!(a.question);
+    say(&paths, "what is 6 times 7").await;
+    assert_eq!(say(&paths, "say that again").await.say, "6 times 7 is 42.");
+
+    // The HUD can be hidden by voice.
+    say(&paths, "hide the HUD").await;
+    match ask(&paths, Request::Status).await {
+        Reply::Status(s) => {
+            assert!(!s.hud_visible);
+            assert!(s.commands >= 70, "{}", s.commands);
+            assert_eq!(s.voice_engine, "not started");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    match ask(&paths, Request::Commands { query: Some("timer".into()) }).await {
+        Reply::Commands(list) => {
+            assert!(list.iter().any(|c| c.id == "timer.set"));
+            assert!(list.iter().any(|c| c.id == "alarm.set"), "the timers category includes alarms");
+            assert!(!list.iter().any(|c| c.id == "calc.eval"));
+        }
+        other => panic!("{other:?}"),
+    }
+    // Without a worker, speaking fails with a reason.
+    assert!(matches!(ask(&paths, Request::Speak { text: "hi".into() }).await, Reply::Failed(_)));
+
+    ask(&paths, Request::Shutdown).await;
+    handle.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn user_command_files_are_loaded_and_reloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let cmds = dir.path().join(".config/hikari/commands");
+    std::fs::create_dir_all(&cmds).unwrap();
+    std::fs::write(
+        cmds.join("mine.toml"),
+        "[[command]]\nid = \"mine.motto\"\nsummary = \"Say the motto\"\nphrases = [\"what is (the|our) motto\"]\nexamples = [\"what is the motto\"]\nsay = \"Light the way.\"\n",
+    )
+    .unwrap();
+    let (paths, handle) = start(dir.path()).await;
+    assert_eq!(say(&paths, "what's our motto").await.say, "Light the way.");
+
+    std::fs::write(cmds.join("broken.toml"), "[[command]]\nid = 5\n").unwrap();
+    ask(&paths, Request::Reload).await;
+    match ask(&paths, Request::Status).await {
+        Reply::Status(s) => assert!(s.warnings.iter().any(|w| w.contains("broken.toml")), "{:?}", s.warnings),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(say(&paths, "what is the motto").await.say, "Light the way.");
+    ask(&paths, Request::Shutdown).await;
+    handle.await.unwrap().unwrap();
+}
+
+/// A stand-in for hikari-voice: it hears "shut down the computer", reports
+/// each reply as spoken, answers "no" when asked to listen, and logs requests.
+const FAKE_WORKER: &str = r#"#!/bin/sh
+log="$(dirname "$0")/requests.log"
+echo '{"type":"ready","microphone":"fake","speaker":"fake","wake":true,"stt":"fake","tts":"fake"}'
+echo '{"type":"wake"}'
+echo '{"type":"heard","text":"shut down the computer","answer":false}'
+while read -r line; do
+  echo "$line" >> "$log"
+  case "$line" in
+    *'"type":"speak"'*)
+      id=$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      echo "{\"type\":\"speaking\",\"id\":$id}"
+      echo "{\"type\":\"spoke\",\"id\":$id,\"interrupted\":false}" ;;
+    *'"type":"listen"'*) echo '{"type":"heard","text":"no","answer":true}' ;;
+    *'"type":"shutdown"'*) exit 0 ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn spoken_question_opens_an_answer_window() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("fake-voice");
+    std::fs::write(&worker, FAKE_WORKER).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = dir.path().display().to_string();
+    let runtime = dir.path().join("run").display().to_string();
+    let paths = Paths::from_env(|k| match k {
+        "HOME" => Some(home.clone()),
+        "XDG_RUNTIME_DIR" => Some(runtime.clone()),
+        _ => None,
+    });
+    let opts = Options {
+        paths,
+        shell: false,
+        shell_program: None,
+        visible: Some(false),
+        detect: false,
+        network: false,
+        voice: true,
+        voice_program: Some(worker),
+        schedule: false,
+    };
+    let (paths, handle) = launch(opts).await;
+    let log = dir.path().join("requests.log");
+    let mut text = String::new();
+    for _ in 0..200 {
+        text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("Okay, I won't.") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.len() >= 3, "{text}");
+    assert!(lines[0].contains(r#""type":"speak""#) && lines[0].contains("Shut down the computer now?"), "{text}");
+    assert!(lines[1].contains(r#""type":"listen""#) && lines[1].contains("6.0"), "{text}");
+    assert!(lines[2].contains("Okay, I won't."), "{text}");
+    match ask(&paths, Request::Status).await {
+        Reply::Status(s) => {
+            assert!(s.voice_engine.starts_with("running"), "{}", s.voice_engine);
+            // The wake word showed the HUD.
+            assert!(s.hud_visible);
+        }
+        other => panic!("{other:?}"),
+    }
+    ask(&paths, Request::Shutdown).await;
+    handle.await.unwrap().unwrap();
+    assert!(std::fs::read_to_string(&log).unwrap().contains(r#""type":"shutdown""#));
 }

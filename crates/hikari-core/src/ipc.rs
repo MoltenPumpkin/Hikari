@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -146,6 +146,46 @@ pub enum Request {
     /// Re-read the config and theme files now.
     Reload,
     Shutdown,
+    /// Handle `text` as if it had been spoken after the wake word. `speak` also
+    /// says the answer aloud.
+    Say {
+        text: String,
+        speak: bool,
+    },
+    /// Say `text` aloud, as is.
+    Speak {
+        text: String,
+    },
+    /// Listen for a request now, without the wake word.
+    Listen,
+    /// Stop talking and silence any alarm.
+    Hush,
+    /// The commands Hikari knows, optionally only those matching `query`.
+    Commands {
+        query: Option<String>,
+    },
+}
+
+/// Hikari's answer to something said or typed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    /// What Hikari says (empty when it just acted).
+    pub say: String,
+    /// Extra lines: lists and details.
+    pub detail: Vec<String>,
+    /// Hikari asked a question and is waiting for yes or no.
+    pub question: bool,
+    pub ok: bool,
+}
+
+/// A command, for `hikari commands`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    pub id: String,
+    pub category: String,
+    pub summary: String,
+    pub examples: Vec<String>,
+    pub confirm: bool,
 }
 
 /// The daemon's answer to a [`Request`].
@@ -155,6 +195,8 @@ pub enum Reply {
     Status(Box<Status>),
     Themes { current: String, themes: Vec<ThemeSummary> },
     Failed(String),
+    Answer(Answer),
+    Commands(Vec<CommandInfo>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -176,6 +218,10 @@ pub struct Status {
     /// The monitor the HUD uses, described for people.
     pub screen: Option<String>,
     pub voice: VoiceState,
+    /// The speech worker: running, off, or why not.
+    pub voice_engine: String,
+    /// Commands loaded, built in and from `~/.config/hikari/commands`.
+    pub commands: usize,
     /// Config and theme problems.
     pub warnings: Vec<String>,
 }

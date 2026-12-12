@@ -8,9 +8,10 @@ Hikari runs on any distribution, desktop, display server (X11 or Wayland),
 audio server and GPU. It detects your machine and picks sensible defaults;
 every detected value can be overridden.
 
-> **Status: phase 2 of 9.** Detection, `hikari doctor`, the background
-> service and the Core HUD (the orb and the clock) work today. Voice control
-> and the command library come next.
+> **Status: phase 3 of 9.** Detection, `hikari doctor`, the background
+> service, the Core HUD, the voice loop (wake word, speech recognition,
+> spoken replies) and the first 72 commands work today. Multi-monitor
+> placement, the boot sequence and the full command library come next.
 
 ## Try it
 
@@ -24,13 +25,19 @@ git clone https://github.com/MoltenPumpkin/Hikari.git
 cd Hikari && ./install.sh
 ```
 
-`install.sh` builds Hikari, copies `hikari`, `hikarid` and `hikari-shell` to
-`~/.local/bin`, and makes sure that folder is on your PATH (it adds a short,
+`install.sh` builds Hikari, downloads its speech engine and models (about
+380 MB, once; every file is checked against a pinned checksum, and after this
+nothing needs the internet), copies `hikari`, `hikarid`, `hikari-shell` and
+`hikari-voice` to `~/.local/bin`, and makes sure that folder is on your PATH (it adds a short,
 marked block to `~/.profile` and to `~/.bashrc`, `~/.zshrc` or fish's
 `conf.d` if you use those), so `hikari` works in every new terminal. Use
 `./install.sh --system` to install to `/usr/local/bin` for all users instead.
 If you build with `cargo build --release` yourself, `./target/release/hikari
-install` does the same copy. `hikari uninstall` removes the programs and the
+install` does the same copy and `scripts/get-voice.sh` fetches the models.
+`./install.sh --no-voice` skips the models (typed commands still work), and
+`--stt moonshine-tiny-en` picks a smaller recogniser. Hikari's voice also
+needs espeak-ng, which every distribution packages; the script offers to
+install it if it is missing. `hikari uninstall` removes the programs and the
 PATH lines and keeps your settings.
 
 Then it runs `hikari doctor`, which prints everything Hikari detected and lists missing
@@ -83,6 +90,47 @@ turns violet whenever Claude is the one thinking or speaking.
 looping the demo. Add `--theme phosphor`, `--state thinking --claude`, or
 `--screenshot hud.png` to save an image.
 
+## Talk to Hikari
+
+Say **"Hikari"**, then your request. The orb lights up while it listens:
+
+> Hikari, set a timer for 10 minutes.
+> Hikari, what's 15 percent of 80, and then turn the volume down.
+> Hikari, remind me to call Mum at 6 pm.
+
+Several requests can share one sentence. Anything that is hard to undo
+(shutting down, restarting, logging out) is always confirmed first, and for a
+few seconds after a question "yes", "no", "skip" and "cancel" work without
+saying "Hikari" again. Saying "Hikari" while it is talking interrupts it;
+"Hikari, stop" silences a ringing alarm. Everything runs on your machine;
+nothing you say leaves it.
+
+| Command | What it does |
+|---|---|
+| `hikari say what time is it` | Ask by typing; the answer is shown, printed and spoken (`-q` to not speak). Answer questions with `hikari say yes` |
+| `hikari listen` | Listen now without the wake word (bind it to a key for push-to-talk) |
+| `hikari speak "text"` | Say something in Hikari's voice |
+| `hikari hush` | Stop talking and silence alarms |
+| `hikari commands` | Every command with example phrases (`hikari commands timer` to filter) |
+| `hikari mics` | List microphones, for `voice.microphone` |
+| `hikari voice` | Load every speech model and report how long each takes, and test the microphone (`hikari voice --transcribe file.wav`, `--speak "text"`) |
+
+The 72 built-in commands cover the time and date, time zones, timers, alarms,
+reminders, a stopwatch, arithmetic and unit conversion, volume and the
+microphone, media playback, screen brightness, battery, CPU, memory, disk and
+temperature, opening, closing and switching apps, network status, power
+actions, themes and the HUD. Add your own, which can run programs, in
+`~/.config/hikari/commands/`; see [docs/commands.md](docs/commands.md).
+
+The speech engine is [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): a
+small keyword spotter listens for "Hikari", Silero VAD hears when you stop
+speaking, [Moonshine](https://github.com/usefulsensors/moonshine) transcribes
+the request, and a [Piper](https://github.com/rhasspy/piper) voice replies.
+The recogniser loads the moment the wake word fires, while you are still
+talking (your words are buffered meanwhile), and unloads after five idle
+minutes. The speech engine runs in its own process, `hikari-voice`, which the
+service restarts if it ever stops.
+
 ### Themes
 
 Four themes are built in: **Hikari** (white-gold and cyan, the default),
@@ -119,7 +167,7 @@ are configurable.
 | Audio server and sound cards | PipeWire/PulseAudio sockets and processes, `/proc/asound` |
 | CPU, memory, disks, batteries, network, sensors | `/proc` and `/sys` |
 | GPUs and VRAM | `/sys/class/drm`, `pci.ids`, `nvidia-smi`, Vulkan ICD files |
-| Speech-to-text plan | Picks CUDA, ROCm, Vulkan or CPU and a Whisper model size from the hardware |
+| Speech plan | Estimates which recogniser size keeps up in real time on this CPU and GPU |
 | Locale, clock format, units, time zone | Locale variables, desktop settings, `/etc/localtime` |
 | Location | GeoClue2, then an IP lookup (cached for a day) |
 | Your name | The full name in your account (GECOS), falling back to your username |
@@ -142,16 +190,19 @@ See [docs/configuration.md](docs/configuration.md).
 | `hikari-core` | Shared types: the system profile, settings, themes, the IPC protocol, XDG paths, logging |
 | `hikari-detect` | Hardware and environment detection, hotplug, dependency checks |
 | `hikari-display` | Choosing a monitor and placing windows on it |
-| `hikari-daemon` | `hikarid`: the background service; supervises the UI and restarts it if it crashes |
+| `hikari-intents` | Understanding requests: normalising speech, slots (durations, times, units, places, maths), fuzzy phrase matching, splitting one sentence into several commands |
+| `hikari-commands` | The built-in commands, their handlers, and timers, alarms and reminders |
+| `hikari-audio` | `hikari-voice`: microphone and speaker, the wake word, recognition and speech |
+| `hikari-daemon` | `hikarid`: the background service; holds the conversation, supervises the UI and the speech worker and restarts them if they stop |
 | `hikari-ui` | `hikari-shell`: the HUD, its drawing components and the orb |
 | `hikari-cli` | The `hikari` command |
+| `commands/` | The built-in command files |
 
 The service, UI and CLI talk over a Unix socket in `$XDG_RUNTIME_DIR/hikari/`
 that only your user can open. Logs rotate daily in `~/.local/state/hikari/`
 and a week is kept.
 
-More crates (audio, intents, commands, llm, boot, widgets) arrive in later
-phases.
+More crates (llm, boot, widgets) arrive in later phases.
 
 ## License
 
