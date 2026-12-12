@@ -30,10 +30,14 @@ fn main() -> ExitCode {
     for w in &loaded.warnings {
         eprintln!("hikari-voice: {w}");
     }
-    let cfg = loaded.config.voice;
+    let mut cfg = loaded.config.voice;
     let dir = VoiceDir::new(&paths.data);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    // Try another installed recogniser, e.g. `--transcribe FILE --stt whisper-base.en`.
+    if let Some(name) = arg("--stt") {
+        cfg.stt_model = name;
+    }
     match args.first().map(String::as_str) {
         None => {
             worker::run(cfg, dir);
@@ -42,7 +46,7 @@ fn main() -> ExitCode {
         Some("--check") => check(&cfg, &dir),
         Some("--mic") => {
             let seconds = args.get(1).and_then(|a| a.parse::<f32>().ok()).unwrap_or(30.0).clamp(1.0, 600.0);
-            mic_test(&cfg, &dir, seconds)
+            mic_test(&cfg, &dir, seconds, &paths.cache.join("mic-test"))
         }
         Some("--transcribe") => match arg("--transcribe") {
             Some(file) => transcribe(&cfg, &dir, Path::new(&file)),
@@ -66,7 +70,9 @@ hikari-voice: Hikari's speech worker (started by hikarid)
   hikari-voice --check                  load every model and report timings
   hikari-voice --mic [SECONDS]          live microphone test (30 s): shows the
                                         level, the wake word and what was heard
-  hikari-voice --transcribe FILE.wav    print what the recogniser hears
+  hikari-voice --transcribe FILE.wav [--stt NAME]
+                                        print what the recogniser hears (NAME
+                                        picks another installed recogniser)
   hikari-voice --speak TEXT [--out FILE.wav]
                                         say TEXT, or write it to a file
 ";
@@ -267,7 +273,7 @@ fn speak(cfg: &VoiceConfig, dir: &VoiceDir, text: &str, out: Option<&Path>) -> E
 }
 
 /// Listen to the microphone as the worker does, showing what happens.
-fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
+fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32, saved: &Path) -> ExitCode {
     let backend = match Backend::open() {
         Ok(b) => b,
         Err(e) => {
@@ -311,6 +317,19 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
         (Some(_), false) => println!("The wake word model is missing, so only the level is shown."),
         (None, _) => println!("The speech models are missing (run install.sh), so only the level is shown."),
     }
+    // Keep what was heard, to play back or transcribe again.
+    let _ = std::fs::remove_dir_all(saved);
+    let _ = std::fs::create_dir_all(saved);
+    let mut clips = 0;
+    let mut save = |kind: &str, audio: &[f32]| -> String {
+        clips += 1;
+        let path = saved.join(format!("{clips:02}-{kind}.wav"));
+        let file = match write_wav(&path, audio, MIC_RATE) {
+            Ok(()) => format!(", {}", path.display()),
+            Err(_) => String::new(),
+        };
+        format!("[{}{file}]", describe(audio))
+    };
     println!("Listening for {seconds:.0} s. Press Ctrl+C to stop.\n");
 
     let live = std::io::stdout().is_terminal();
@@ -374,6 +393,7 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
                     missed += 1;
                     clear(live);
                     println!("  heard without the wake word: {}", text.trim());
+                    println!("      {}", save("phrase", &free));
                 }
                 free.clear();
             }
@@ -392,6 +412,7 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
                 }
                 Heard::Utterance { audio, .. } => {
                     clear(live);
+                    let about = save("request", &audio);
                     match stt.as_mut().map(|(_, lazy)| lazy.get().and_then(|r| r.transcribe(&audio))) {
                         Some(Ok(text)) => {
                             heard += 1;
@@ -401,10 +422,9 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
                             );
                         }
                         Some(Err(e)) => println!("  speech recognition failed: {e}"),
-                        None => {
-                            println!("  ({:.1} s of speech; no recogniser installed)", audio.len() as f32 / 16000.0)
-                        }
+                        None => println!("  (speech heard; no recogniser installed)"),
                     }
+                    println!("      {about}");
                 }
                 _ => {}
             }
@@ -412,6 +432,9 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
     }
     clear(live);
     println!("Loudest sound: {loudest:.1} dBFS.");
+    if clips > 0 {
+        println!("What was heard is saved in {}; play a file with `paplay FILE`.", saved.display());
+    }
     if loudest < -50.0 {
         println!("That is near silence: the microphone is probably muted, turned down, or the wrong one.");
         println!("Check the input in Sound settings, or list them with `hikari mics` and set voice.microphone.");
@@ -428,6 +451,22 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
         println!("The wake word worked, but no request was recognised.");
     }
     ExitCode::SUCCESS
+}
+
+/// Length, peak and clipping of a clip, e.g. `2.4 s, peak -3.1 dBFS, 0.8% clipped`.
+fn describe(audio: &[f32]) -> String {
+    let peak = audio.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let clipped = audio.iter().filter(|s| s.abs() >= 0.99).count() as f32 / audio.len().max(1) as f32;
+    let mut out = format!(
+        "{:.1} s, peak {:.1} dBFS, {:.1}% clipped",
+        audio.len() as f32 / MIC_RATE as f32,
+        20.0 * peak.max(1e-5).log10(),
+        clipped * 100.0
+    );
+    if clipped > 0.002 {
+        out.push_str(": the microphone is too loud, lower its input volume");
+    }
+    out
 }
 
 /// Loudness of a chunk, in dB relative to full scale.

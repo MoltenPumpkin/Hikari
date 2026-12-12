@@ -187,9 +187,12 @@ fn files(dir: &Path) -> Vec<String> {
     v
 }
 
-/// The file whose name contains `part` and ends `.onnx`, preferring int8.
+/// The `.onnx` file with `part` as a whole word of its name (words split at
+/// `-` and `.`), preferring int8: `cached_decode` must not match
+/// `uncached_decode.int8.onnx`.
 fn onnx(dir: &Path, all: &[String], part: &str) -> Option<PathBuf> {
-    let matching: Vec<&String> = all.iter().filter(|f| f.ends_with(".onnx") && f.contains(part)).collect();
+    let matching: Vec<&String> =
+        all.iter().filter(|f| f.ends_with(".onnx") && f.split(['-', '.']).any(|w| w == part)).collect();
     matching.iter().find(|f| f.contains("int8")).or(matching.first()).map(|f| dir.join(f))
 }
 
@@ -316,7 +319,13 @@ mod tests {
         );
         let s = v.stt("auto").unwrap();
         assert_eq!(s.name, "moonshine-tiny-en");
-        assert!(matches!(s.kind, SttKind::Moonshine { merged: None, .. }));
+        match &s.kind {
+            SttKind::Moonshine { cached: Some(c), uncached: Some(u), merged: None, .. } => {
+                assert!(c.ends_with("cached_decode.int8.onnx") && !c.ends_with("uncached_decode.int8.onnx"));
+                assert!(u.ends_with("uncached_decode.int8.onnx"));
+            }
+            other => panic!("{other:?}"),
+        }
         assert_eq!(s.files().len(), 5);
         let w = v.stt("whisper-base.en").unwrap();
         assert!(matches!(w.kind, SttKind::Whisper { .. }));
