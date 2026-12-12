@@ -176,11 +176,14 @@ impl Daemon {
             hud_visible: inner.visible,
             shell: inner.shell.clone(),
             theme: inner.setup.theme.id.clone(),
-            screen: inner
-                .setup
-                .screen
-                .as_ref()
-                .map(|s| format!("{} ({}, {}×{} at {},{})", s.label, s.connector, s.width_px, s.height_px, s.x, s.y)),
+            screen: inner.setup.screen.as_ref().map(|s| {
+                let at = format!("{} ({}, {}×{} at {},{})", s.label, s.connector, s.width_px, s.height_px, s.x, s.y);
+                if hikari_display::follows_cursor(&inner.setup.ui.monitor) {
+                    format!("the one under the mouse pointer; otherwise {at}")
+                } else {
+                    at
+                }
+            }),
             voice: inner.voice,
             warnings,
         }
@@ -283,6 +286,7 @@ pub fn build_setup(inner: &Inner) -> (ShellSetup, Vec<String>) {
     let setup = ShellSetup {
         theme,
         screen: choice.monitor.map(hikari_display::screen),
+        screens: hikari_display::screens(&p.monitors),
         session: SessionFacts {
             display_server: p.session.display_server.to_string(),
             desktop: p.session.desktop.clone(),
@@ -307,6 +311,7 @@ fn placeholder_setup() -> ShellSetup {
         theme: inner_themes.get_or_default("").clone(),
         ui: Default::default(),
         screen: None,
+        screens: Vec::new(),
         session: SessionFacts { display_server: String::new(), desktop: None, compositing: false, text_scale: 1.0 },
         clock: ClockFacts { clock_24h: true, timezone: "UTC".into(), language: "en".into() },
         user_name: String::new(),

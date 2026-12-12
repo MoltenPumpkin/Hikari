@@ -55,7 +55,8 @@ hikari start
 ```
 
 This starts `hikarid`, Hikari's background service, which opens the HUD on
-your primary monitor. Press Esc to hide it and `hikari toggle` to bring it
+the monitor your mouse pointer is on (set `ui.monitor` in
+[configuration](docs/configuration.md) to pin it to one monitor instead). Press Esc to hide it and `hikari toggle` to bring it
 back. Bind `hikari toggle` to Super+H in your desktop's keyboard settings for
 now; Hikari registers the shortcut itself in phase 9. Shortcuts read PATH at
 login, so until you next log in use the full path, `~/.local/bin/hikari toggle`
@@ -93,8 +94,8 @@ Four themes are built in: **Hikari** (white-gold and cyan, the default),
 
 | Session | How the HUD is placed |
 |---|---|
-| X11 (Cinnamon, MATE, Xfce, KDE on X11, i3, …) | Moved onto the chosen monitor, then made fullscreen with EWMH hints; translucent when a compositor runs |
-| Wayland (Sway, Hyprland, KDE, GNOME, …) | Fullscreen on the output the compositor chooses; per-output placement and layer-shell surfaces arrive in phase 4 |
+| X11 (Cinnamon, MATE, Xfce, KDE on X11, i3, …) | Moved onto the monitor under the pointer (or the one you chose), then made fullscreen with EWMH hints; translucent when a compositor runs |
+| Wayland (Sway, Hyprland, KDE, GNOME, …) | Fullscreen on the output the compositor chooses, usually the focused one; per-output placement and layer-shell surfaces arrive in phase 4 |
 
 On X11, the HUD keeps the compositor on for its window so the glass
 background stays translucent while fullscreen.

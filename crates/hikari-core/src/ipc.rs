@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -226,7 +226,10 @@ pub struct ShellSetup {
     pub theme: Theme,
     pub ui: UiConfig,
     /// The monitor to show the HUD on; `None` lets the window system choose.
+    /// With `ui.monitor = "cursor"` this is only the fallback.
     pub screen: Option<Screen>,
+    /// Every enabled monitor, for following the pointer.
+    pub screens: Vec<Screen>,
     pub session: SessionFacts,
     pub clock: ClockFacts,
     /// What Hikari calls the user.
@@ -354,6 +357,7 @@ mod tests {
                 scale: 1.0,
                 refresh_mhz: 60_000,
             }),
+            screens: Vec::new(),
             session: SessionFacts {
                 display_server: "x11".into(),
                 desktop: Some("cinnamon".into()),

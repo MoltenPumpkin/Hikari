@@ -21,8 +21,9 @@ pub struct Config {
 pub struct UiConfig {
     /// Theme id: `hikari`, `crimson-forge`, `arctic`, `phosphor` or a file in `themes/`.
     pub theme: String,
-    /// Which monitor shows the HUD: `primary`, `internal`, `external`, a monitor id
-    /// from `hikari doctor`, or a connector name such as `DP-1`.
+    /// Which monitor shows the HUD: `cursor` (the one the mouse pointer is on when
+    /// it opens), `primary`, `internal`, `external`, a monitor id from
+    /// `hikari doctor`, or a connector name such as `DP-1`.
     pub monitor: String,
     /// Show the HUD when Hikari starts.
     pub show_on_start: bool,
@@ -44,7 +45,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             theme: crate::theme::DEFAULT_THEME.into(),
-            monitor: "primary".into(),
+            monitor: "cursor".into(),
             show_on_start: true,
             reduced_motion: false,
             idle_fps: 20,

@@ -16,9 +16,15 @@ pub struct Choice<'a> {
     pub warning: Option<String>,
 }
 
+/// Whether `wanted` asks for the monitor under the mouse pointer.
+pub fn follows_cursor(wanted: &str) -> bool {
+    matches!(wanted.trim().to_ascii_lowercase().as_str(), "cursor" | "pointer" | "mouse")
+}
+
 /// Pick a monitor for `wanted`: `primary`, `internal`, `external`, a monitor id,
 /// a connector (`DP-1`) or part of a make and model (`M27UP`). Matching ignores
-/// case. Unknown or disconnected names fall back to the primary monitor.
+/// case. Unknown or disconnected names fall back to the primary monitor, as does
+/// `cursor`, which the UI resolves itself each time the HUD opens.
 pub fn choose<'a>(monitors: &'a [Monitor], wanted: &str) -> Choice<'a> {
     let enabled: Vec<&Monitor> = monitors.iter().filter(|m| m.enabled).collect();
     let primary = enabled.iter().copied().find(|m| m.primary).or_else(|| enabled.first().copied());
@@ -26,7 +32,7 @@ pub fn choose<'a>(monitors: &'a [Monitor], wanted: &str) -> Choice<'a> {
         |list: &[&'a Monitor]| list.iter().copied().max_by_key(|m| u64::from(m.width_px) * u64::from(m.height_px));
     let wanted = wanted.trim();
     let found = match wanted.to_ascii_lowercase().as_str() {
-        "" | "primary" => primary,
+        "" | "primary" | "cursor" | "pointer" | "mouse" => primary,
         "internal" | "laptop" | "built-in" => enabled.iter().copied().find(|m| m.internal).or(primary),
         "external" => {
             let external: Vec<&Monitor> = enabled.iter().copied().filter(|m| !m.internal).collect();
@@ -55,6 +61,21 @@ pub fn label(m: &Monitor) -> String {
     let known = |s: &str| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("unknown");
     let parts: Vec<&str> = [m.make.as_str(), m.model.as_str()].into_iter().filter(|s| known(s)).collect();
     if parts.is_empty() { m.connector.clone() } else { parts.join(" ") }
+}
+
+/// The UI's view of every enabled monitor.
+pub fn screens(monitors: &[Monitor]) -> Vec<Screen> {
+    monitors.iter().filter(|m| m.enabled).map(screen).collect()
+}
+
+/// The screen containing the point (`x`, `y`), in the same coordinates.
+pub fn screen_at(screens: &[Screen], x: i32, y: i32) -> Option<&Screen> {
+    screens.iter().find(|s| {
+        x >= s.x
+            && y >= s.y
+            && i64::from(x) < i64::from(s.x) + i64::from(s.width_px)
+            && i64::from(y) < i64::from(s.y) + i64::from(s.height_px)
+    })
 }
 
 /// The UI's view of a monitor.
@@ -110,6 +131,19 @@ mod tests {
         let ms = monitors();
         let c = choose(&ms, wanted);
         (c.monitor.map(|m| m.connector.clone()).unwrap_or_default(), c.warning.is_some())
+    }
+
+    #[test]
+    fn pointer() {
+        assert!(follows_cursor("Cursor") && follows_cursor(" mouse ") && !follows_cursor("primary"));
+        assert_eq!(pick("cursor"), ("DP-1".into(), false));
+        let ss = screens(&monitors());
+        assert_eq!(ss.len(), 2);
+        assert_eq!(screen_at(&ss, 10, 10).map(|s| s.connector.as_str()), Some("eDP-1"));
+        assert_eq!(screen_at(&ss, 1920, 0).map(|s| s.connector.as_str()), Some("DP-1"));
+        assert_eq!(screen_at(&ss, 5759, 2159).map(|s| s.connector.as_str()), Some("DP-1"));
+        assert_eq!(screen_at(&ss, 5760, 0), None);
+        assert_eq!(screen_at(&ss, 100, 1500), None);
     }
 
     #[test]

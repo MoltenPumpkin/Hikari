@@ -59,6 +59,7 @@ fn preview_setup(paths: &Paths, theme: Option<&str>) -> ShellSetup {
     ShellSetup {
         theme,
         screen: None,
+        screens: Vec::new(),
         session: SessionFacts {
             display_server: profile.session.display_server.to_string(),
             desktop: profile.session.desktop.clone(),

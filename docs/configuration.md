@@ -22,9 +22,10 @@ are ignored and listed by `hikari status`.
 
 [ui]
 theme = "hikari"          # hikari, crimson-forge, arctic, phosphor, or your own
-monitor = "primary"       # primary, internal, external, largest, a connector
-                          # (DP-1), a monitor id from `hikari doctor`, or part
-                          # of its name ("M27UP")
+monitor = "cursor"        # cursor (whichever monitor the mouse pointer is on
+                          # when the HUD opens), primary, internal, external,
+                          # largest, a connector (DP-1), a monitor id from
+                          # `hikari doctor`, or part of its name ("M27UP")
 show_on_start = true
 reduced_motion = false    # no rotation, breathing or transitions
 idle_fps = 20             # frame rate for the slow idle motion

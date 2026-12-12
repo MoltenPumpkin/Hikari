@@ -65,6 +65,8 @@ pub struct App {
     orb_base: Cache,
     still_key: Option<(f32, String)>,
     placed_on: Option<Screen>,
+    /// The monitor the window is on (or opening on) this time it is shown.
+    current: Option<Screen>,
     /// The window is closing only to reopen on another monitor.
     reopening: bool,
     screenshot_taken: bool,
@@ -93,6 +95,7 @@ impl App {
             orb_base: Cache::new(),
             still_key: None,
             placed_on: None,
+            current: None,
             reopening: false,
             screenshot_taken: false,
             opts,
@@ -140,12 +143,32 @@ impl App {
         }
     }
 
+    fn follows_cursor(&self) -> bool {
+        self.setup.as_ref().is_some_and(|s| hikari_display::follows_cursor(&s.ui.monitor))
+    }
+
+    /// The monitor to open on: the one under the mouse pointer when following
+    /// it (X11 only; on Wayland the compositor picks, usually the focused
+    /// output), else the configured one.
+    fn target_screen(&self) -> Option<Screen> {
+        let setup = self.setup.as_ref()?;
+        if self.opts.preview.is_none() && self.follows_cursor() && self.is_x11() {
+            match hikari_display::x11::screen_under_pointer(&setup.screens) {
+                Ok(Some(s)) => return Some(s),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("{e}"),
+            }
+        }
+        setup.screen.clone()
+    }
+
     /// Open or start closing the window to match `want_visible`.
     fn sync_window(&mut self) -> Task<Message> {
-        let Some(setup) = &self.setup else { return Task::none() };
-        if !self.want_visible || self.window.is_some() {
+        if self.setup.is_none() || !self.want_visible || self.window.is_some() {
             return Task::none();
         }
+        self.current = self.target_screen();
+        let Some(setup) = &self.setup else { return Task::none() };
         let transparent = setup.session.compositing && self.opts.preview.is_none();
         let mut settings = window::Settings {
             decorations: false,
@@ -162,7 +185,7 @@ impl App {
             settings.decorations = true;
             settings.level = Level::Normal;
             settings.size = p.size;
-        } else if let Some(s) = setup.screen.as_ref().filter(|_| self.is_x11()) {
+        } else if let Some(s) = self.current.as_ref().filter(|_| self.is_x11()) {
             // Placed exactly with X11 calls once open; this is only a first guess.
             let ts = setup.session.text_scale.max(0.5) as f32;
             settings.position = Position::Specific(Point::new(s.x as f32 / ts, s.y as f32 / ts));
@@ -188,8 +211,7 @@ impl App {
         if self.opts.preview.is_some() {
             return window::gain_focus(id);
         }
-        let screen = self.setup.as_ref().and_then(|s| s.screen.clone());
-        match screen {
+        match &self.current {
             Some(_) if self.is_x11() => {
                 Task::batch([window::raw_id::<Message>(id).map(Message::RawId), window::gain_focus(id)])
             }
@@ -225,7 +247,7 @@ impl App {
                 self.place(id)
             }
             Message::RawId(raw) => {
-                let Some(screen) = self.setup.as_ref().and_then(|s| s.screen.clone()) else { return Task::none() };
+                let Some(screen) = self.current.clone() else { return Task::none() };
                 self.placed_on = Some(screen.clone());
                 Task::perform(async move { hikari_display::x11::place_fullscreen(raw, &screen) }, Message::Placed)
             }
@@ -287,7 +309,17 @@ impl App {
     fn on_daemon(&mut self, msg: ToShell) -> Task<Message> {
         match msg {
             ToShell::Setup(setup) => {
-                let moved = self.placed_on.as_ref() != setup.screen.as_ref();
+                // When following the pointer, stay put unless our monitor went away.
+                let moved = if hikari_display::follows_cursor(&setup.ui.monitor) {
+                    self.placed_on.as_ref().is_some_and(|p| {
+                        !setup
+                            .screens
+                            .iter()
+                            .any(|s| (s.x, s.y, s.width_px, s.height_px) == (p.x, p.y, p.width_px, p.height_px))
+                    })
+                } else {
+                    self.placed_on.as_ref() != setup.screen.as_ref()
+                };
                 self.zone = clock::zone(&setup.clock);
                 self.setup = Some(*setup);
                 self.still.clear();
@@ -411,6 +443,7 @@ impl App {
         let Some(setup) = &self.setup else { return iced::widget::Space::new().into() };
         let model = Model {
             setup,
+            screen: self.current.as_ref().or(setup.screen.as_ref()),
             clock: &self.clock,
             motion: &self.motion,
             voice: &self.voice,

@@ -88,6 +88,45 @@ fn place_on(
     Ok(())
 }
 
+/// The screen the mouse pointer is on, taken from `screens` when the pointer is
+/// inside one of them, or else built from the X server's own monitor list (when
+/// the cached layout is out of date).
+pub fn screen_under_pointer(screens: &[Screen]) -> Result<Option<Screen>, String> {
+    let (conn, screen_num) = RustConnection::connect(None).map_err(|e| format!("cannot open the X display: {e}"))?;
+    let root = conn.setup().roots[screen_num].root;
+    let err = |e: &dyn std::fmt::Display| format!("cannot read the pointer position: {e}");
+    let p = conn.query_pointer(root).map_err(|e| err(&e))?.reply().map_err(|e| err(&e))?;
+    let (x, y) = (i32::from(p.root_x), i32::from(p.root_y));
+    if let Some(s) = crate::screen_at(screens, x, y) {
+        return Ok(Some(s.clone()));
+    }
+    let monitors = conn.randr_get_monitors(root, true).map_err(|e| err(&e))?.reply().map_err(|e| err(&e))?.monitors;
+    let live: Vec<Screen> = monitors
+        .iter()
+        .map(|m| {
+            let name = conn
+                .get_atom_name(m.name)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+                .unwrap_or_default();
+            Screen {
+                id: name.clone(),
+                connector: name.clone(),
+                label: name,
+                internal: false,
+                x: i32::from(m.x),
+                y: i32::from(m.y),
+                width_px: u32::from(m.width),
+                height_px: u32::from(m.height),
+                scale: 1.0,
+                refresh_mhz: 0,
+            }
+        })
+        .collect();
+    Ok(crate::screen_at(&live, x, y).cloned())
+}
+
 /// The monitor's index in the RandR monitor list, which is the order X servers
 /// use for Xinerama and therefore for `_NET_WM_FULLSCREEN_MONITORS`.
 fn xinerama_index(conn: &RustConnection, root: Window, screen: &Screen) -> Option<u32> {

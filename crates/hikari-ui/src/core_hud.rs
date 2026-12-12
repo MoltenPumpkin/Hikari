@@ -7,7 +7,7 @@ use crate::clock::ClockText;
 use crate::hud::{self, Anchor, Label, color, glow_stroke};
 use crate::orb;
 use hikari_core::color::Rgba;
-use hikari_core::ipc::{Caption, CaptionKind, ShellSetup, Speaker, VoicePhase, VoiceState};
+use hikari_core::ipc::{Caption, CaptionKind, Screen, ShellSetup, Speaker, VoicePhase, VoiceState};
 use iced::font::Weight;
 use iced::widget::canvas::{self, Cache, Frame, Geometry, Path};
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
@@ -24,6 +24,8 @@ pub enum Link {
 /// Everything one frame needs.
 pub struct Model<'a> {
     pub setup: &'a ShellSetup,
+    /// The monitor the HUD is on.
+    pub screen: Option<&'a Screen>,
     pub clock: &'a ClockText,
     pub motion: &'a OrbMotion,
     pub voice: &'a VoiceState,
@@ -157,7 +159,7 @@ fn draw_still(f: &mut Frame, m: &Model<'_>, l: &Layout) {
         Point::new(left + 190.0 * u * stagger(a, 0.3, 0.9), top + 18.0 * u),
     );
     glow_stroke(f, &rule, c.secondary, 1.0 * u, 0.5 * fade, th.glow * 0.4);
-    let screen = m.setup.screen.as_ref().map(|s| s.label.to_uppercase()).unwrap_or_else(|| "DISPLAY".into());
+    let screen = m.screen.map(|s| s.label.to_uppercase()).unwrap_or_else(|| "DISPLAY".into());
     l.micro(sans, 11.0, c.text_dim, fade).draw(
         f,
         &format!("CORE HUD · {screen}"),
@@ -175,7 +177,7 @@ fn draw_still(f: &mut Frame, m: &Model<'_>, l: &Layout) {
         Point::new(right, bottom),
         Anchor::Right,
     );
-    if let Some(s) = &m.setup.screen {
+    if let Some(s) = m.screen {
         let hz = (s.refresh_mhz as f32 / 1000.0).round();
         micro.draw(
             f,
