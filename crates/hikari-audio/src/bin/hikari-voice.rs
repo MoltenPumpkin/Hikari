@@ -294,6 +294,18 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
     let settings = EarSettings { max_request: Duration::from_secs_f32(cfg.max_request_s), ..EarSettings::default() };
     let mut ears = loaded.vad.take().map(|vad| Ears::new(loaded.wake.take(), vad, settings));
     let mut stt = loaded.stt.take();
+    // A second detector for speech outside requests, so the test can show
+    // what was said when the wake word did not fire.
+    let mut free_vad = loaded
+        .sherpa
+        .as_ref()
+        .zip(dir.vad())
+        .and_then(|(sherpa, model)| Vad::new(sherpa.clone(), &model, cfg.end_silence_ms).ok());
+    if let Some((_, lazy)) = stt.as_mut()
+        && let Err(e) = lazy.get()
+    {
+        println!("Speech recognition: {e}");
+    }
     match (&ears, has_wake) {
         (Some(_), true) => println!("Say \"Hikari\", then a request, for example \"Hikari, what time is it?\""),
         (Some(_), false) => println!("The wake word model is missing, so only the level is shown."),
@@ -306,13 +318,18 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
     let total = (seconds * MIC_RATE as f32) as usize;
     let mut buf = vec![0.0f32; chunk];
     let (mut read, mut loudest, mut since_draw, mut peak) = (0usize, f32::MIN, 0usize, 0.0f32);
-    let (mut wakes, mut heard) = (0, 0);
+    let (mut wakes, mut heard, mut missed) = (0, 0, 0);
+    // Speech heard outside a request, and the last 0.6 s (the detector
+    // notices speech about half a second late).
+    let (mut free, mut free_on, mut recent) = (Vec::new(), false, std::collections::VecDeque::new());
+    // Let a request that is under way finish, up to 15 s past the end.
+    let hard_stop = total + 15 * MIC_RATE as usize;
     let clear = |live: bool| {
         if live {
             print!("\r{:70}\r", "");
         }
     };
-    while read < total {
+    while read < total || (read < hard_stop && ears.as_ref().is_some_and(|e| e.is_listening())) {
         if let Err(e) = mic.read(&mut buf) {
             clear(live);
             println!("Microphone stopped: {e}");
@@ -330,8 +347,39 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
             since_draw = 0;
             peak = f32::MIN;
         }
+        for &x in &buf {
+            if recent.len() == MIC_RATE as usize * 6 / 10 {
+                recent.pop_front();
+            }
+            recent.push_back(x);
+        }
         let Some(ears) = ears.as_mut() else { continue };
-        for event in ears.feed(&buf) {
+        let events = ears.feed(&buf);
+        if ears.is_listening() {
+            free.clear();
+            free_on = false;
+            if let Some(v) = free_vad.as_mut() {
+                v.reset();
+            }
+        } else if let Some(v) = free_vad.as_mut() {
+            let speaking = v.accept(&buf);
+            if speaking && !free_on {
+                free = recent.iter().copied().collect();
+            } else if speaking {
+                free.extend_from_slice(&buf);
+            }
+            if free_on && !speaking && !free.is_empty() {
+                let text = stt.as_mut().and_then(|(_, lazy)| lazy.get().ok()?.transcribe(&free).ok());
+                if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+                    missed += 1;
+                    clear(live);
+                    println!("  heard without the wake word: {}", text.trim());
+                }
+                free.clear();
+            }
+            free_on = speaking;
+        }
+        for event in events {
             match event {
                 Heard::Wake => {
                     wakes += 1;
@@ -368,8 +416,14 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32) -> ExitCode {
         println!("That is near silence: the microphone is probably muted, turned down, or the wrong one.");
         println!("Check the input in Sound settings, or list them with `hikari mics` and set voice.microphone.");
     } else if has_wake && wakes == 0 {
-        println!("Sound came through, but \"Hikari\" was never recognised. Try saying it clearly,");
+        println!("Sound came through, but \"Hikari\" was never recognised. Try a short pause after it,");
         println!("or raise voice.wake_sensitivity in hikari.toml (now {:.2}; up to 1.0).", cfg.wake_sensitivity);
+    } else if has_wake && missed > 0 {
+        println!("\"Hikari\" woke it {wakes} time(s); {missed} other phrase(s) did not. If those began with");
+        println!(
+            "\"Hikari\", raise voice.wake_sensitivity in hikari.toml (now {:.2}; up to 1.0).",
+            cfg.wake_sensitivity
+        );
     } else if wakes > 0 && heard == 0 {
         println!("The wake word worked, but no request was recognised.");
     }

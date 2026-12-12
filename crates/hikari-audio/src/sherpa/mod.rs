@@ -146,8 +146,10 @@ impl Kws {
         c.num_trailing_blanks = 1;
         // Eager settings lower the threshold and raise the keyword bonus.
         let sensitivity = sensitivity.clamp(0.0, 1.0);
-        c.keywords_threshold = 0.40 - 0.30 * sensitivity;
-        c.keywords_score = 1.0 + 2.0 * sensitivity;
+        // At the default 0.5: threshold 0.20, bonus 2.5 (sherpa's own defaults
+        // are 0.25 and 1.0, which missed most real "Hikari"s).
+        c.keywords_threshold = 0.35 - 0.30 * sensitivity;
+        c.keywords_score = 1.5 + 2.0 * sensitivity;
         c.keywords_buf = s.add(keywords);
         c.keywords_buf_size = keywords.len() as i32;
         // SAFETY: the config and its strings are valid for the call.

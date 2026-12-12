@@ -13,7 +13,21 @@
 use std::path::{Path, PathBuf};
 
 /// The keyword lines for "Hikari", in the wake-word model's BPE tokens.
-pub const KEYWORDS: &str = "▁HI K A RI @HIKARI\n▁HI ▁K A RI @HIKARI\n▁HE Y ▁HI K A RI @HIKARI\n";
+///
+/// The model writes what it hears in English word pieces, and "Hikari" said
+/// aloud comes out several ways, so each common hearing is listed, encoded
+/// with the model's own `bpe.model`. Spellings that begin everyday words
+/// ("he carries") are left out, as they would wake Hikari by mistake.
+pub const KEYWORDS: &str = "\
+▁HI K A RI @HIKARI
+▁HI ▁K A RI @HIKARI
+▁HE ▁K A RI @HIKARI
+▁HE K A RI @HIKARI
+▁HE E ▁K A RI @HIKARI
+▁HI K AR Y @HIKARI
+▁HI ▁C AR RY @HIKARI
+▁HE ▁C AR RY @HIKARI
+";
 
 /// Speech recognition models, best first, when `stt_model = "auto"`.
 pub const STT_PREFERENCE: &[&str] =
