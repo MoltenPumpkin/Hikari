@@ -5,7 +5,8 @@ use crate::style::{bad, dim, heading, label, ok, warn};
 use anyhow::{Context, Result, anyhow, bail};
 use hikari_core::config;
 use hikari_core::ipc::{
-    self, Caption, CaptionKind, Reply, Request, ShellStatus, Speaker, Status, VoicePhase, VoiceState,
+    self, Caption, CaptionKind, Hello, Reply, Request, Role, ShellStatus, Speaker, Status, VoicePhase, VoiceState,
+    Welcome,
 };
 use hikari_core::paths::Paths;
 use hikari_core::theme::Themes;
@@ -13,14 +14,92 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-/// Whether a daemon answers on the socket.
+/// What answers on the socket.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Probe {
+    /// Nothing, or a stale socket.
+    Absent,
+    /// A daemon that speaks this CLI's protocol.
+    Current,
+    /// A daemon from an older (or newer) build, still running after an
+    /// update. It refuses our requests, so it is stopped by signal.
+    Outdated { pid: Option<i32>, reason: String },
+}
+
+/// Ask the daemon who it is. Uses the plain handshake, which has not changed
+/// since the first release, so any older daemon is recognised.
+pub async fn probe(paths: &Paths) -> Probe {
+    let Ok(mut stream) = tokio::net::UnixStream::connect(paths.socket()).await else { return Probe::Absent };
+    // SO_PEERCRED on a listening socket names the process that created it.
+    let me = unsafe { libc::geteuid() };
+    let pid = stream.peer_cred().ok().filter(|c| c.uid() == me).and_then(|c| c.pid());
+    let talk = async {
+        ipc::write_frame(&mut stream, &Hello::new(Role::Cli)).await?;
+        match ipc::read_frame::<_, Welcome>(&mut stream).await? {
+            Some(Welcome::Accepted { .. }) => {
+                ipc::write_frame(&mut stream, &Request::Status).await?;
+                let reply: Option<Reply> = ipc::read_frame(&mut stream).await?;
+                Ok::<_, std::io::Error>(if reply.is_some() { Probe::Current } else { Probe::Absent })
+            }
+            Some(Welcome::Rejected { reason }) => Ok(Probe::Outdated { pid, reason }),
+            None => Ok(Probe::Absent),
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(5), talk).await {
+        Ok(Ok(p)) => p,
+        _ => Probe::Absent,
+    }
+}
+
+/// Whether a daemon this CLI can talk to answers on the socket.
 pub async fn running(paths: &Paths) -> bool {
-    ipc::request(&paths.socket(), &Request::Status).await.is_ok()
+    probe(paths).await == Probe::Current
+}
+
+/// Whether any daemon, current or outdated, answers on the socket.
+pub async fn present(paths: &Paths) -> bool {
+    probe(paths).await != Probe::Absent
+}
+
+const OUTDATED: &str =
+    "An older copy of Hikari from before the update is still running. Run `hikari start` to replace it.";
+
+/// Stop a daemon that refuses our protocol: SIGTERM (it shuts down cleanly,
+/// taking its UI with it), then SIGKILL if it is still there after 8 s.
+async fn retire(pid: i32) -> Result<()> {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    if comm.trim() != "hikarid" {
+        bail!("the process on Hikari's socket (pid {pid}) is not hikarid; stop it yourself and try again");
+    }
+    let gone = || !std::path::Path::new(&format!("/proc/{pid}")).exists();
+    for (signal, wait) in [(libc::SIGTERM, 8), (libc::SIGKILL, 2)] {
+        // SAFETY: a plain kill(2) on a pid we checked is our own hikarid.
+        if unsafe { libc::kill(pid, signal) } != 0 && gone() {
+            return Ok(());
+        }
+        let deadline = Instant::now() + Duration::from_secs(wait);
+        while Instant::now() < deadline {
+            if gone() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    bail!("the older hikarid (pid {pid}) did not stop")
+}
+
+/// The pid a running daemon wrote into its lock file, if any.
+fn lock_holder(paths: &Paths) -> Option<i32> {
+    let pid: i32 = std::fs::read_to_string(paths.runtime.join("hikarid.lock")).ok()?.trim().parse().ok()?;
+    // Older daemons did not write it, so the number may be stale.
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    (comm.trim() == "hikarid").then_some(pid)
 }
 
 /// Send a request; a missing daemon becomes a clear error.
 pub async fn send(paths: &Paths, req: Request) -> Result<Reply> {
     ipc::request(&paths.socket(), &req).await.map_err(|e| match e.kind() {
+        _ if ipc::rejection(&e).is_some() => anyhow!(OUTDATED),
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
             anyhow!("Hikari is not running. Start it with `hikari start`.")
         }
@@ -57,11 +136,25 @@ fn daemon_program() -> PathBuf {
 
 /// Start `hikarid` in the background and wait until it answers.
 pub async fn start(paths: &Paths, visible: Option<bool>, offline: bool, quiet: bool) -> Result<()> {
-    if running(paths).await {
-        if !quiet {
-            println!("Hikari is already running.");
+    match probe(paths).await {
+        Probe::Current => {
+            if !quiet {
+                println!("Hikari is already running.");
+            }
+            return Ok(());
         }
-        return Ok(());
+        Probe::Outdated { pid: Some(pid), .. } => {
+            if !quiet {
+                println!("Replacing an older copy of Hikari that was still running (pid {pid}).");
+            }
+            retire(pid).await?;
+        }
+        Probe::Outdated { pid: None, reason } => {
+            bail!(
+                "an older hikarid is still running and could not be identified ({reason}); stop it with `pkill -x hikarid`, then run `hikari start`"
+            )
+        }
+        Probe::Absent => {}
     }
     let program = daemon_program();
     let mut cmd = std::process::Command::new(&program);
@@ -88,21 +181,38 @@ pub async fn start(paths: &Paths, visible: Option<bool>, offline: bool, quiet: b
     }
     let mut child = cmd.spawn().with_context(|| format!("could not run {}", program.display()))?;
     let deadline = Instant::now() + Duration::from_secs(15);
+    let mut locked_out = false;
     while Instant::now() < deadline {
-        if running(paths).await {
-            if !quiet {
-                println!("Hikari started (pid {}). Logs: {}", child.id(), paths.logs().display());
+        match probe(paths).await {
+            Probe::Current => {
+                if !quiet {
+                    if locked_out {
+                        println!("Hikari is already running.");
+                    } else {
+                        println!("Hikari started (pid {}). Logs: {}", child.id(), paths.logs().display());
+                    }
+                }
+                return Ok(());
             }
-            return Ok(());
+            Probe::Outdated { .. } => bail!(OUTDATED),
+            Probe::Absent => {}
         }
         // Exit code 3 means another hikarid holds the lock (perhaps one still
         // shutting down); keep waiting for whichever answers.
-        if let Some(status) = child.try_wait()?
-            && status.code() != Some(3)
-        {
-            bail!("hikarid exited at start ({status}); see the logs in {}", paths.logs().display());
+        if !locked_out && let Some(status) = child.try_wait()? {
+            if status.code() != Some(3) {
+                bail!("hikarid exited at start ({status}); see the logs in {}", paths.logs().display());
+            }
+            locked_out = true;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if locked_out {
+        let who = lock_holder(paths).map(|p| format!(" (pid {p})")).unwrap_or_default();
+        bail!(
+            "another hikarid{who} holds the lock but does not answer on {}; stop it with `pkill -x hikarid`, then run `hikari start`",
+            paths.socket().display()
+        )
     }
     bail!("hikarid did not answer within 15 s; see the logs in {}", paths.logs().display())
 }
@@ -110,10 +220,18 @@ pub async fn start(paths: &Paths, visible: Option<bool>, offline: bool, quiet: b
 pub async fn stop(paths: &Paths) -> Result<()> {
     let pid = match ipc::request(&paths.socket(), &Request::Status).await {
         Ok(Reply::Status(s)) => s.pid,
-        _ => {
-            println!("Hikari is not running.");
-            return Ok(());
-        }
+        _ => match probe(paths).await {
+            Probe::Outdated { pid: Some(pid), .. } => {
+                retire(pid).await?;
+                println!("Hikari stopped (it was an older copy from before the update).");
+                return Ok(());
+            }
+            Probe::Outdated { pid: None, .. } => bail!("an older hikarid is running; stop it with `pkill -x hikarid`"),
+            _ => {
+                println!("Hikari is not running.");
+                return Ok(());
+            }
+        },
     };
     send(paths, Request::Shutdown).await?;
     // Wait for the process itself, which outlives its socket while the UI exits.
@@ -256,5 +374,69 @@ pub async fn theme(paths: &Paths, id: Option<String>, session_only: bool) -> Res
             println!("theme: {} (saved to hikari.toml)", theme.name);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+    use tokio::net::UnixListener;
+
+    fn paths(dir: &std::path::Path) -> Paths {
+        let runtime = dir.to_string_lossy().into_owned();
+        Paths::from_env(move |k| (k == "XDG_RUNTIME_DIR").then(|| runtime.clone()))
+    }
+
+    /// A one-connection daemon that answers the handshake with `welcome`.
+    async fn fake_daemon(paths: &Paths, welcome: Welcome) -> tokio::task::JoinHandle<()> {
+        std::fs::create_dir_all(&paths.runtime).unwrap();
+        let listener = UnixListener::bind(paths.socket()).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let _: Option<Hello> = ipc::read_frame(&mut s).await.unwrap();
+            let accepted = matches!(welcome, Welcome::Accepted { .. });
+            ipc::write_frame(&mut s, &welcome).await.unwrap();
+            if accepted {
+                let _: Option<Request> = ipc::read_frame(&mut s).await.unwrap();
+                ipc::write_frame(&mut s, &Reply::Done("ok".into())).await.unwrap();
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn no_socket_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(probe(&paths(dir.path())).await, Probe::Absent);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_accepts_is_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = paths(dir.path());
+        let server = fake_daemon(&p, Welcome::Accepted { version: "0.1.0".into() }).await;
+        assert_eq!(probe(&p).await, Probe::Current);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_daemon_from_another_build_is_outdated_and_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = paths(dir.path());
+        let server = fake_daemon(&p, Welcome::Rejected { reason: "protocol mismatch".into() }).await;
+        let pid = std::process::id() as i32;
+        assert_eq!(probe(&p).await, Probe::Outdated { pid: Some(pid), reason: "protocol mismatch".into() });
+        server.await.unwrap();
+        // Its refusal reads as "update pending", not "not running".
+        std::fs::remove_file(p.socket()).unwrap();
+        let server = fake_daemon(&p, Welcome::Rejected { reason: "protocol mismatch".into() }).await;
+        let err = send(&p, Request::Status).await.unwrap_err().to_string();
+        assert!(err.contains("older copy of Hikari"), "{err}");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn retire_refuses_a_process_that_is_not_hikarid() {
+        let err = retire(std::process::id() as i32).await.unwrap_err().to_string();
+        assert!(err.contains("is not hikarid"), "{err}");
     }
 }

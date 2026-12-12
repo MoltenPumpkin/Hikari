@@ -149,9 +149,15 @@ pub async fn install(paths: &Paths, system: bool, prefix: Option<PathBuf>) -> Re
         std::fs::create_dir_all(&dest)
             .with_context(|| format!("cannot create {}{}", dest.display(), if system { " (try sudo)" } else { "" }))?;
         // Whether a daemon is running, and whether its HUD is showing.
-        let was_running = match control::send(paths, hikari_core::ipc::Request::Status).await {
-            Ok(hikari_core::ipc::Reply::Status(s)) => Some(s.hud_visible),
-            _ => None,
+        // An older daemon (from before this update) refuses our requests; it
+        // is restarted too, with the HUD as the settings say.
+        let was_running = match control::probe(paths).await {
+            control::Probe::Current => match control::send(paths, hikari_core::ipc::Request::Status).await {
+                Ok(hikari_core::ipc::Reply::Status(s)) => Some(Some(s.hud_visible)),
+                _ => None,
+            },
+            control::Probe::Outdated { .. } => Some(None),
+            control::Probe::Absent => None,
         };
         for p in PROGRAMS {
             copy_program(&src.join(p), &dest.join(p)).with_context(|| {
@@ -162,9 +168,14 @@ pub async fn install(paths: &Paths, system: bool, prefix: Option<PathBuf>) -> Re
         // A running daemon keeps the old copy; restart it from the new one.
         if let Some(visible) = was_running {
             control::stop(paths).await?;
-            let status = std::process::Command::new(dest.join("hikari"))
-                .args(["start", if visible { "--visible" } else { "--hidden" }])
-                .status()?;
+            let mut start = std::process::Command::new(dest.join("hikari"));
+            start.arg("start");
+            match visible {
+                Some(true) => start.arg("--visible"),
+                Some(false) => start.arg("--hidden"),
+                None => &mut start,
+            };
+            let status = start.status()?;
             if !status.success() {
                 println!("{} could not restart Hikari; run `hikari start`", warn("!"));
             }
@@ -205,7 +216,7 @@ pub async fn install(paths: &Paths, system: bool, prefix: Option<PathBuf>) -> Re
 pub async fn uninstall(paths: &Paths, system: bool, prefix: Option<PathBuf>) -> Result<()> {
     let home = PathBuf::from(std::env::var("HOME").context("HOME is not set")?);
     let dest = target_dir(system, prefix.as_deref(), &home);
-    if control::running(paths).await {
+    if control::present(paths).await {
         control::stop(paths).await?;
     }
     let mut removed = 0;

@@ -19,6 +19,7 @@ use hikari_detect::host::Host;
 use hikari_detect::hotplug::Section;
 use state::Daemon;
 use std::fs::File;
+use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -57,6 +58,10 @@ impl InstanceLock {
         // SAFETY: flock on a file descriptor we own.
         let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if rc == 0 {
+            // Record who holds it, for `hikari start` to name a stuck daemon.
+            let mut file = file;
+            file.set_len(0)?;
+            writeln!(file, "{}", std::process::id())?;
             Ok(Some(Self(file)))
         } else {
             let e = std::io::Error::last_os_error();

@@ -363,12 +363,31 @@ where
 }
 
 /// Connect and complete the handshake.
+/// The daemon refused the handshake, usually because it is from another build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected(pub String);
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+/// The daemon's reason when `e` came from a refused handshake.
+pub fn rejection(e: &io::Error) -> Option<&str> {
+    e.get_ref()?.downcast_ref::<Rejected>().map(|r| r.0.as_str())
+}
+
+/// Connect and say hello. A refused handshake is an error whose
+/// [`rejection`] gives the daemon's reason.
 pub async fn connect(socket: &Path, role: Role) -> io::Result<UnixStream> {
     let mut stream = UnixStream::connect(socket).await?;
     write_frame(&mut stream, &Hello::new(role)).await?;
     match read_frame::<_, Welcome>(&mut stream).await? {
         Some(Welcome::Accepted { .. }) => Ok(stream),
-        Some(Welcome::Rejected { reason }) => Err(io::Error::new(io::ErrorKind::ConnectionRefused, reason)),
+        Some(Welcome::Rejected { reason }) => Err(io::Error::new(io::ErrorKind::ConnectionRefused, Rejected(reason))),
         None => Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the daemon closed the connection")),
     }
 }

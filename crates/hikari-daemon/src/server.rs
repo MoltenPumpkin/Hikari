@@ -71,6 +71,7 @@ async fn client(daemon: Arc<Daemon>, mut stream: UnixStream) -> io::Result<()> {
             hello.protocol,
             hello.version
         );
+        tracing::warn!("{reason}");
         ipc::write_frame(&mut stream, &Welcome::Rejected { reason }).await?;
         return Ok(());
     }
