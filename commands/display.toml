@@ -1,0 +1,19 @@
+# Screen brightness for laptop panels (through logind, no root needed).
+
+[[command]]
+id = "brightness.up"
+summary = "Make the screen brighter"
+phrases = ["(turn|bump) [the] brightness up", "brightness up", "(increase|raise) [the] brightness", "brighter", "make (it|the screen) brighter", "(turn|bump) up the brightness", "brighten [the] [screen]", "brightness up by {amount:percent}", "(increase|raise) [the] brightness by {amount:percent}"]
+examples = ["turn the brightness up", "brightness up", "brighter", "make the screen brighter", "increase brightness by 20 percent"]
+
+[[command]]
+id = "brightness.down"
+summary = "Dim the screen"
+phrases = ["turn [the] brightness down", "brightness down", "(decrease|lower|reduce) [the] brightness", "(dimmer|darker)", "make (it|the screen) (darker|dimmer)", "turn down the brightness", "dim [the] screen", "brightness down by {amount:percent}", "(decrease|lower|reduce) [the] brightness by {amount:percent}"]
+examples = ["turn the brightness down", "brightness down", "dimmer", "dim the screen", "make the screen darker", "lower the brightness by 10 percent"]
+
+[[command]]
+id = "brightness.set"
+summary = "Set the screen brightness"
+phrases = ["(set|change|put) [the] brightness (to|at) {level:percent}", "brightness (to|at) {level:percent}", "brightness {level:percent}", "(dim|turn) [the] (screen|brightness) (to|down to|up to) {level:percent}", "(set|put) [the] screen [brightness] (to|at) {level:percent}"]
+examples = ["set the brightness to 50 percent", "brightness 70", "dim the screen to 30 percent", "brightness to max"]

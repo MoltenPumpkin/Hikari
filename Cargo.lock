@@ -1183,6 +1183,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-commands"
+version = "0.1.0"
+dependencies = [
+ "hikari-core",
+ "hikari-intents",
+ "jiff",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "x11rb 0.14.0",
+ "zbus",
+]
+
+[[package]]
 name = "hikari-core"
 version = "0.1.0"
 dependencies = [
@@ -1243,6 +1261,16 @@ dependencies = [
  "hikari-core",
  "tracing",
  "x11rb 0.14.0",
+]
+
+[[package]]
+name = "hikari-intents"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

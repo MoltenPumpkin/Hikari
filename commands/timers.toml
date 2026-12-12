@@ -1,0 +1,169 @@
+# Timers, alarms, reminders and the stopwatch. They survive restarts.
+
+[[command]]
+id = "timer.set"
+summary = "Start a countdown timer, optionally with a name"
+phrases = [
+  "(set|start|create|make) a timer for {duration}",
+  "(set|start|create|make) a {duration} timer",
+  "{duration} timer",
+  "timer for {duration}",
+  "count down (from|for) {duration}",
+  "(set|start|create|make) a timer for {duration} (called|named|labelled|for) {label:text}",
+  "(set|start|create|make) a {duration} timer (called|named|labelled|for) {label:text}",
+  "(set|start|create|make) a {label:text} timer for {duration}",
+  "time {duration}",
+]
+examples = [
+  "set a timer for ten minutes",
+  "five minute timer",
+  "start a 25 minute timer",
+  "set a timer for an hour and a half",
+  "set a 10 minute timer for the pasta",
+  "timer for 30 seconds",
+  "count down from 2 minutes",
+  "set a pasta timer for 12 minutes",
+  "set a timer for 5 minutes called tea",
+]
+
+[[command]]
+id = "timer.cancel"
+summary = "Cancel a timer, or all of them"
+phrases = [
+  "(cancel|stop|delete|clear|remove|kill|end) [the|my] timer",
+  "(cancel|stop|delete|clear|remove) [the|my] {label:text} timer",
+  "(cancel|stop|delete|clear|remove) all [the|my|of my] timers",
+  "turn off [the|my] timer",
+  "(get rid of|forget) [the|my] timer",
+]
+examples = ["cancel the timer", "stop my timer", "cancel all timers", "cancel the pasta timer", "delete all of my timers", "turn off the timer"]
+
+[[command]]
+id = "timer.status"
+summary = "How long is left on your timers"
+phrases = [
+  "how (long|much time) is left [on [the|my] timer]",
+  "how (long|much time) [is] left on [the|my] {label:text} timer",
+  "how much time (do i have left|is left|left)",
+  "time left [on [the|my] timer]",
+  "(check|show) [me] [my|the] timers",
+  "(check|show) [me] [my|the] timer",
+  "what timers (do i have|are running|are set)",
+  "(list|show) [me] [my|all] [the] timers",
+  "how is [my|the] timer (doing|going)",
+]
+examples = ["how much time is left", "how long left on the timer", "what timers do I have", "list my timers", "check the timer", "how long is left on the pasta timer"]
+
+[[command]]
+id = "timer.pause"
+summary = "Pause a timer"
+phrases = ["(pause|hold|freeze) [the|my] timer", "(pause|hold) [the|my] {label:text} timer", "pause all [the|my] timers"]
+examples = ["pause the timer", "hold my timer", "pause the pasta timer"]
+
+[[command]]
+id = "timer.resume"
+summary = "Resume a paused timer"
+phrases = ["(resume|continue|unpause|restart) [the|my] timer", "(resume|continue|unpause) [the|my] {label:text} timer", "start the timer again"]
+examples = ["resume the timer", "continue my timer", "unpause the timer"]
+
+[[command]]
+id = "alarm.set"
+summary = "Set an alarm for a time of day"
+phrases = [
+  "(set|create|make) an alarm (for|at) {time}",
+  "(set|create|make) an alarm (for|at) {time} (called|named|labelled|for) {label:text}",
+  "wake me [up] at {time}",
+  "alarm (for|at) {time}",
+  "{time} alarm",
+  "(set|create) a {time} alarm",
+  "(set|create) [an] alarm (for|at) {time} tomorrow",
+  "wake me [up] (tomorrow|tomorrow morning) at {time}",
+]
+examples = ["set an alarm for 7 am", "wake me up at 6:30", "set an alarm for seven thirty tomorrow morning", "alarm at noon", "set an alarm for 8 pm called dinner", "wake me at quarter past six"]
+
+[[command]]
+id = "alarm.cancel"
+summary = "Cancel an alarm, or all of them"
+phrases = [
+  "(cancel|delete|remove|turn off|disable|clear|stop) [the|my] alarm",
+  "(cancel|delete|remove|turn off|disable|clear) [the|my] alarm (for|at) {time}",
+  "(cancel|delete|remove|turn off|disable|clear) all [the|my|of my] alarms",
+  "(cancel|delete|remove|turn off|disable) [the|my] {time} alarm",
+]
+examples = ["cancel my alarm", "turn off the alarm for 7 am", "delete all alarms", "cancel the 6:30 alarm", "disable my alarm"]
+
+[[command]]
+id = "alarm.list"
+summary = "List your alarms"
+phrases = [
+  "(what|which) alarms (do i have|are set|are on)",
+  "(list|show) [me] [my|all] [the] alarms",
+  "(do i have|is there) an alarm (set|on) [for tomorrow]",
+  "when is my [next] alarm",
+  "what time is my alarm [set for]",
+  "check [my|the] alarms",
+]
+examples = ["what alarms do I have", "show my alarms", "when is my next alarm", "do I have an alarm set", "what time is my alarm set for"]
+
+[[command]]
+id = "reminder.in"
+summary = "Remind you of something after a while"
+phrases = [
+  "remind me (in|after) {duration} to {text}",
+  "remind me to {text} in {duration}",
+  "in {duration} remind me to {text}",
+  "(set|create|make) a reminder (in|for) {duration} to {text}",
+  "remind me in {duration}",
+  "remind me (in|after) {duration} (about|that) {text}",
+  "remind me (about|that) {text} in {duration}",
+]
+examples = ["remind me in 20 minutes to check the oven", "remind me to call mum in an hour", "in five minutes remind me to stretch", "remind me in 10 minutes", "remind me about the laundry in half an hour"]
+
+[[command]]
+id = "reminder.at"
+summary = "Remind you of something at a time of day"
+phrases = [
+  "remind me at {time} to {text}",
+  "remind me to {text} at {time}",
+  "at {time} remind me to {text}",
+  "(set|create|make) a reminder (at|for) {time} to {text}",
+  "remind me (about|that) {text} at {time}",
+  "remind me at {time} (about|that) {text}",
+]
+examples = ["remind me at 5 pm to call the bank", "remind me to take the bins out at 8", "at 3 remind me to pick up the kids", "set a reminder for 9:30 to join the meeting"]
+
+[[command]]
+id = "reminder.list"
+summary = "List your reminders"
+phrases = ["(what|which) reminders (do i have|are set)", "(list|show) [me] [my|all] [the] reminders", "what are my reminders", "(check|read) [me] my reminders", "do i have any reminders"]
+examples = ["what are my reminders", "show my reminders", "do I have any reminders", "list all reminders"]
+
+[[command]]
+id = "reminder.cancel"
+summary = "Cancel your reminders"
+phrases = ["(cancel|delete|remove|clear) [all] [the|my|of my] reminders", "(cancel|delete|remove|clear) [the|my] reminder [to|about] {text}", "(cancel|delete|remove) [the|my] [last] reminder"]
+examples = ["cancel my reminders", "delete all reminders", "cancel the reminder about the oven", "clear my reminders"]
+
+[[command]]
+id = "stopwatch.start"
+summary = "Start the stopwatch"
+phrases = ["(start|begin) [a|the] stopwatch", "stopwatch (start|go|on)", "(start|begin) timing [this|me]", "time (this|me)", "stopwatch"]
+examples = ["start the stopwatch", "start a stopwatch", "stopwatch go", "start timing", "time this"]
+
+[[command]]
+id = "stopwatch.stop"
+summary = "Stop the stopwatch and say the time"
+phrases = ["(stop|end|halt) [the] stopwatch", "stopwatch stop", "(stop|end) timing", "stop the clock"]
+examples = ["stop the stopwatch", "stopwatch stop", "stop timing"]
+
+[[command]]
+id = "stopwatch.status"
+summary = "Read the stopwatch"
+phrases = ["how long has (it|the stopwatch) been [running|going]", "(check|read) [the] stopwatch", "what is the stopwatch (at|on|showing)", "stopwatch time", "how long has it been"]
+examples = ["check the stopwatch", "what is the stopwatch at", "how long has the stopwatch been running", "how long has it been"]
+
+[[command]]
+id = "stopwatch.reset"
+summary = "Reset the stopwatch"
+phrases = ["(reset|clear|zero) [the] stopwatch", "stopwatch reset", "restart the stopwatch"]
+examples = ["reset the stopwatch", "clear the stopwatch", "restart the stopwatch"]

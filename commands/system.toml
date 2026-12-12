@@ -1,0 +1,56 @@
+# System status, read straight from the kernel.
+
+[[command]]
+id = "system.battery"
+summary = "Battery level and charging state"
+phrases = [
+  "how much battery [do i have|is left|have i got]",
+  "(what is|check|tell me) [the|my] battery [level|status|percentage|charge]",
+  "battery [level|status|percentage]",
+  "is [the|my] (laptop|computer|battery) charging",
+  "am i (charging|plugged in)",
+  "how long will [the|my] battery last",
+]
+examples = ["how much battery do I have", "what's my battery level", "battery status", "is the laptop charging", "how long will my battery last"]
+
+[[command]]
+id = "system.cpu"
+summary = "Processor usage"
+phrases = ["(what is|how is|check) [the|my] (cpu|processor) [usage|load]", "(cpu|processor) (usage|load)", "how busy is [the|my] (cpu|computer|processor)", "how hard is my (computer|cpu) working"]
+examples = ["what's the CPU usage", "cpu usage", "how busy is my computer", "check the processor load"]
+
+[[command]]
+id = "system.memory"
+summary = "Memory use"
+phrases = ["(how much|what is) [my] (memory|ram) [usage|is used|is free|is left]", "(memory|ram) usage", "how much (memory|ram) (am i using|is free|do i have [left|free])", "(check|show) [my|the] (memory|ram)"]
+examples = ["how much memory am I using", "memory usage", "what's my RAM usage", "how much ram is free"]
+
+[[command]]
+id = "system.disk"
+summary = "Free disk space"
+phrases = ["how much (disk|storage|space) [is left|do i have [left]|is free|space]", "(check|what is) [my|the] disk (space|usage)", "disk (space|usage)", "is my (disk|drive|hard drive) full", "free (space|disk space)", "how full is my (disk|drive)"]
+examples = ["how much disk space do I have", "check my disk space", "disk usage", "is my disk full", "how much storage is left"]
+
+[[command]]
+id = "system.temperature"
+summary = "CPU and system temperatures"
+phrases = ["(what is|check) [the|my] (cpu|computer|laptop|system) temperature", "how hot is [my|the] (computer|laptop|cpu|processor)", "[cpu] temperature", "is my (computer|laptop) (overheating|too hot|hot)", "(cpu|system) temps"]
+examples = ["what's the CPU temperature", "how hot is my laptop", "is my computer overheating", "cpu temperature"]
+
+[[command]]
+id = "system.uptime"
+summary = "How long the computer has been on"
+phrases = ["how long (have i|has the computer|has my computer|has the system|has this computer) been (on|running|up)", "uptime", "(what is|check) [the|my] uptime", "when did i (start|boot|turn on) [my|the] computer"]
+examples = ["how long has my computer been on", "uptime", "what's the uptime", "how long have I been on"]
+
+[[command]]
+id = "system.top"
+summary = "What's using the most CPU or memory"
+phrases = ["what is using [the most] (cpu|memory|ram|resources)", "(top|biggest|heaviest) processes", "what (apps|programs|processes) are (using|hogging) [the most] (cpu|memory|ram|resources)", "what is slowing [down] my computer", "(list|show) [me] [the] top processes"]
+examples = ["what's using the most CPU", "top processes", "what is slowing down my computer", "what programs are using the most memory"]
+
+[[command]]
+id = "system.info"
+summary = "What computer and Linux distribution this is"
+phrases = ["what (computer|system|distro|operating system|os) (is this|am i (on|running|using))", "system (info|information|details)", "what version of linux (is this|am i running)", "(tell me) about (this|my) (computer|system)"]
+examples = ["what system is this", "system info", "what version of linux am I running", "tell me about this computer"]

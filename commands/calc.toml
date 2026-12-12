@@ -1,0 +1,46 @@
+# Calculator and unit conversion, all offline.
+
+[[command]]
+id = "calc.eval"
+summary = "Do arithmetic: plus, minus, times, divided by, powers, roots, percentages"
+phrases = [
+  "what is {expr}",
+  "(calculate|compute|work out|evaluate|solve) {expr}",
+  "how much is {expr}",
+  "{expr}",
+  "what (does|do) {expr} (equal|make|come to)",
+  "{expr} equals",
+  "what is the answer to {expr}",
+]
+examples = [
+  "what's 12 times 12",
+  "calculate 15 percent of 80",
+  "what is the square root of 144",
+  "how much is 250 divided by 5",
+  "five plus three times two",
+  "2 to the power of 10",
+  "what's 15% of 80",
+  "work out 7 squared",
+]
+
+[[command]]
+id = "calc.convert"
+summary = "Convert units: length, weight, volume, temperature, speed, area, data, energy"
+phrases = [
+  "convert {value:number} {from:unit} (to|into|in) {to:unit}",
+  "how many {to:unit} (are|is) (in|there in) {value:number} {from:unit}",
+  "how many {to:unit} [are] in (a|an|one) {from:unit}",
+  "what is {value:number} {from:unit} (in|to|into|as) {to:unit}",
+  "{value:number} {from:unit} (to|in|into) {to:unit}",
+  "how much is {value:number} {from:unit} in {to:unit}",
+  "convert {from:unit} to {to:unit}",
+]
+examples = [
+  "convert 5 miles to kilometres",
+  "how many grams in a pound",
+  "what's 100 fahrenheit in celsius",
+  "70 kilograms in pounds",
+  "how many feet are in 3 meters",
+  "convert 20 degrees celsius to fahrenheit",
+  "what is 60 miles per hour in kilometres per hour",
+]

@@ -1,0 +1,77 @@
+# Volume and microphone. Works with PipeWire (wpctl), PulseAudio (pactl) or ALSA (amixer).
+
+[[command]]
+id = "volume.up"
+summary = "Turn the volume up"
+phrases = [
+  "(turn|crank|bump) [the] (volume|sound) up",
+  "(turn|crank|bump) it up",
+  "(volume|sound) up",
+  "(increase|raise) [the] (volume|sound)",
+  "louder",
+  "make it louder",
+  "(turn|crank|bump) up the (volume|sound)",
+  "(volume|sound) up by {amount:percent}",
+  "(increase|raise) [the] (volume|sound) by {amount:percent}",
+  "(turn|bump) [the] (volume|sound) up by {amount:percent}",
+]
+examples = ["turn the volume up", "volume up", "louder", "increase the volume", "turn it up", "volume up by 20 percent", "make it louder"]
+
+[[command]]
+id = "volume.down"
+summary = "Turn the volume down"
+phrases = [
+  "turn [the] (volume|sound) down",
+  "turn it down",
+  "(volume|sound) down",
+  "(decrease|lower|reduce) [the] (volume|sound)",
+  "quieter",
+  "make it quieter",
+  "turn down the (volume|sound)",
+  "(volume|sound) down by {amount:percent}",
+  "(decrease|lower|reduce) [the] (volume|sound) by {amount:percent}",
+  "turn [the] (volume|sound) down by {amount:percent}",
+]
+examples = ["turn the volume down", "volume down", "quieter", "lower the volume", "turn it down", "volume down by 10"]
+
+[[command]]
+id = "volume.set"
+summary = "Set the volume to a level"
+phrases = [
+  "(set|change|put) [the] volume (to|at|on) {level:percent}",
+  "volume (to|at) {level:percent}",
+  "volume {level:percent}",
+  "turn [the] volume (to|up to|down to) {level:percent}",
+  "(set|put) [the] sound (to|at) {level:percent}",
+]
+examples = ["set the volume to 50%", "volume 30", "turn the volume to max", "set volume to half", "turn the volume down to 20 percent"]
+
+[[command]]
+id = "volume.get"
+summary = "Say the current volume"
+phrases = ["what is the volume [at|set to|level]", "how loud is it", "what volume is it [at|on]", "(check|tell me) the volume", "volume level"]
+examples = ["what's the volume", "how loud is it", "what volume is it at"]
+
+[[command]]
+id = "volume.mute"
+summary = "Mute the sound"
+phrases = ["mute [the] (sound|audio|volume|speakers|computer|everything)", "mute", "(turn|switch) off [the] (sound|audio)", "silence [the] (sound|computer|speakers)"]
+examples = ["mute", "mute the sound", "turn off the sound", "mute the speakers"]
+
+[[command]]
+id = "volume.unmute"
+summary = "Unmute the sound"
+phrases = ["unmute [the] (sound|audio|volume|speakers|computer)", "unmute", "(turn|switch) [the] (sound|audio) [back] on", "sound on"]
+examples = ["unmute", "unmute the sound", "turn the sound back on", "sound on"]
+
+[[command]]
+id = "mic.mute"
+summary = "Mute the microphone (Hikari can't hear you until it's unmuted)"
+phrases = ["mute [the|my] (mic|microphone)", "(turn|switch) off [the|my] (mic|microphone)", "(disable|silence) [the|my] (mic|microphone)", "(mic|microphone) off"]
+examples = ["mute the mic", "mute my microphone", "turn off the microphone", "mic off"]
+
+[[command]]
+id = "mic.unmute"
+summary = "Unmute the microphone"
+phrases = ["unmute [the|my] (mic|microphone)", "(turn|switch) on [the|my] (mic|microphone)", "(enable) [the|my] (mic|microphone)", "(mic|microphone) on"]
+examples = ["unmute the mic", "turn on the microphone", "mic on"]

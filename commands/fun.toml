@@ -1,0 +1,44 @@
+# Games of chance and a little entertainment, from bundled data.
+
+[[command]]
+id = "fun.coin"
+summary = "Flip a coin"
+phrases = ["(flip|toss) a coin [for me]", "heads or tails", "coin (flip|toss)", "(flip|toss) [a] coin"]
+examples = ["flip a coin", "toss a coin", "heads or tails", "coin flip"]
+
+[[command]]
+id = "fun.dice"
+summary = "Roll dice"
+phrases = [
+  "(roll|throw) a (die|dice)",
+  "(roll|throw) {count:number} dice",
+  "(roll|throw) a {sides:number} sided (die|dice)",
+  "(roll|throw) {count:number} {sides:number} sided dice",
+  "(roll|throw) [the] dice",
+  "dice roll",
+]
+examples = ["roll a dice", "roll two dice", "roll a 20 sided die", "throw a die", "roll 3 six sided dice"]
+
+[[command]]
+id = "fun.random"
+summary = "Pick a random number"
+phrases = [
+  "(pick|give me|choose|generate|tell me) a random number [please]",
+  "(pick|give me|choose|generate) a [random] number (between|from) {low:number} (and|to) {high:number}",
+  "random number (between|from) {low:number} (and|to) {high:number}",
+  "random number up to {high:number}",
+  "random number",
+]
+examples = ["pick a random number between 1 and 100", "random number from 5 to 10", "give me a random number", "pick a number between one and ten"]
+
+[[command]]
+id = "fun.joke"
+summary = "Tell a joke"
+phrases = ["tell me a [good|funny] joke", "(say|tell me) something funny", "make me laugh", "[do you] know any [good] jokes", "joke [please]", "i need a laugh", "tell me another joke"]
+examples = ["tell me a joke", "make me laugh", "do you know any jokes", "say something funny"]
+
+[[command]]
+id = "fun.fact"
+summary = "Share an interesting fact"
+phrases = ["tell me a [fun|random|cool|interesting] fact", "(give|tell) me [a] random fact", "(teach|tell) me something (new|interesting)", "(fun|random) fact", "did you know something"]
+examples = ["tell me a fact", "tell me a fun fact", "teach me something new", "random fact"]

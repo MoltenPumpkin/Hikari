@@ -1,0 +1,61 @@
+# Talking to Hikari itself.
+
+[[command]]
+id = "hud.show"
+summary = "Show the HUD"
+phrases = ["show [me] [the] (hud|dashboard|interface|display)", "open [the] (hud|dashboard)", "show yourself", "(bring|pull) up the (hud|dashboard)", "come back"]
+examples = ["show the hud", "open the dashboard", "show yourself", "bring up the dashboard"]
+
+[[command]]
+id = "hud.hide"
+summary = "Hide the HUD"
+phrases = ["hide [the] (hud|dashboard|interface|display)", "close [the] (hud|dashboard)", "go away", "dismiss", "hide [yourself]", "(get|go) out of [the|my] way"]
+examples = ["hide the hud", "close the dashboard", "go away", "hide"]
+
+[[command]]
+id = "theme.set"
+summary = "Switch the colour theme"
+phrases = ["(switch|change|set) [the] (theme|colors|colours) to {theme}", "use [the] {theme} theme", "(switch|change|go) to [the] {theme} theme", "{theme} theme", "theme {theme}", "(make it|go) {theme}"]
+examples = ["switch the theme to arctic", "use the phosphor theme", "change to the crimson forge theme", "arctic theme"]
+
+[[command]]
+id = "theme.list"
+summary = "List the colour themes"
+phrases = ["what themes (do you have|are there|are available)", "(list|show) [me] [the|all] [the] themes", "which themes (do you have|can i use)"]
+examples = ["what themes do you have", "list the themes", "show me all the themes"]
+
+[[command]]
+id = "hikari.help"
+summary = "What Hikari can do"
+phrases = ["what can you do", "help [me]", "what (commands|things) (do you know|can you do|do you understand)", "(list|show) [me] [all] [your] commands", "how do i use you", "what can i (say|ask [you])", "help (with|me with) {topic:text}", "what can you do with {topic:text}"]
+examples = ["what can you do", "help", "list your commands", "what can I say", "help with timers"]
+
+[[command]]
+id = "hikari.stop"
+summary = "Stop talking, silence an alarm, or cancel a question"
+phrases = ["stop", "stop (talking|it|that)", "be quiet", "shut up", "quiet", "never mind", "cancel", "forget it", "that is all", "enough", "dismiss [the] (alarm|timer)", "silence"]
+examples = ["stop", "never mind", "be quiet", "cancel", "forget it", "stop talking"]
+
+[[command]]
+id = "hikari.repeat"
+summary = "Say the last answer again"
+phrases = ["(repeat|say) that [again]", "say that again", "(pardon|sorry|come again)", "repeat [yourself]", "what did you [just] say", "i did not (hear|catch) that"]
+examples = ["say that again", "repeat that", "what did you say", "pardon", "I didn't catch that"]
+
+[[command]]
+id = "hikari.greet"
+summary = "Say hello"
+phrases = ["(hello|hi|hiya|howdy) [there|hikari]", "good (morning|afternoon|evening|day)", "how are you [doing|today]", "what is up", "how is it going"]
+examples = ["hello", "good morning", "how are you", "hi there"]
+
+[[command]]
+id = "hikari.thanks"
+summary = "You're welcome"
+phrases = ["thank you [very much|so much]", "thanks [a lot]", "cheers", "much appreciated", "(good|great|nice) (job|work|one)", "well done"]
+examples = ["thank you", "thanks", "nice work", "cheers"]
+
+[[command]]
+id = "hikari.identity"
+summary = "Who Hikari is"
+phrases = ["who are you", "what is your name", "what are you", "introduce yourself", "who (made|built|created) you", "tell me about yourself"]
+examples = ["who are you", "what's your name", "introduce yourself", "who made you"]

@@ -1,0 +1,31 @@
+# Media players, through MPRIS: Spotify, VLC, browsers, mpv, Rhythmbox and others.
+
+[[command]]
+id = "media.play"
+summary = "Play or resume music and video"
+phrases = ["play", "(resume|continue|start) [the] (music|playback|song|track|media|video)", "play [the|some] music", "unpause [the] (music|song)", "unpause", "resume"]
+examples = ["play", "resume the music", "play some music", "unpause", "continue the song"]
+
+[[command]]
+id = "media.pause"
+summary = "Pause what's playing"
+phrases = ["pause", "pause [the] (music|song|track|playback|video|media)", "stop [the] (music|song|playback|video)", "hold the music"]
+examples = ["pause", "pause the music", "stop the music", "pause the video"]
+
+[[command]]
+id = "media.next"
+summary = "Skip to the next track"
+phrases = ["next [song|track]", "skip [this] [song|track]", "(play|go to) the next (song|track)", "skip (ahead|forward)"]
+examples = ["next song", "skip this song", "next", "play the next track", "skip"]
+
+[[command]]
+id = "media.previous"
+summary = "Go back to the previous track"
+phrases = ["previous [song|track]", "(go|play) [back to] [the] previous (song|track)", "last (song|track)", "go back a (song|track)", "play the last (song|track) again", "back"]
+examples = ["previous song", "go back a track", "play the previous song", "last track"]
+
+[[command]]
+id = "media.now"
+summary = "Say what's playing"
+phrases = ["what is playing [now|right now]", "what (song|track) is (this|playing)", "who (is this|sings this|is singing)", "what am i listening to", "name this (song|track)", "what is this song", "what is this"]
+examples = ["what's playing", "what song is this", "who sings this", "what am I listening to"]

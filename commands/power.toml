@@ -1,0 +1,36 @@
+# Power actions. Every one asks first: "Lock the screen now?" — answer yes or no.
+
+[[command]]
+id = "power.lock"
+summary = "Lock the screen"
+confirm = true
+phrases = ["lock [the|my] (screen|computer|laptop|pc|session)", "lock (it|up)", "lock"]
+examples = ["lock the screen", "lock my computer", "lock"]
+
+[[command]]
+id = "power.sleep"
+summary = "Put the computer to sleep"
+confirm = true
+phrases = ["(go to|put the computer to|put it to) sleep", "suspend [the] [computer|laptop|system]", "sleep [mode]", "(put|send) [the|my] (computer|laptop|pc|system) to sleep"]
+examples = ["go to sleep", "suspend the computer", "put my laptop to sleep", "sleep"]
+
+[[command]]
+id = "power.logout"
+summary = "Log out"
+confirm = true
+phrases = ["(log|sign) [me] (out|off)", "end [my] session", "log out of [the] (computer|session)"]
+examples = ["log out", "sign me out", "log me off", "end my session"]
+
+[[command]]
+id = "power.reboot"
+summary = "Restart the computer"
+confirm = true
+phrases = ["(restart|reboot) [the|my] (computer|laptop|pc|system|machine)", "reboot", "restart"]
+examples = ["restart the computer", "reboot", "reboot my laptop"]
+
+[[command]]
+id = "power.shutdown"
+summary = "Shut the computer down"
+confirm = true
+phrases = ["(shut|power|turn) (down|off) [the|my] (computer|laptop|pc|system|machine)", "(shut|power) (down|off)", "shutdown"]
+examples = ["shut down the computer", "shut down", "power off", "turn off my laptop"]

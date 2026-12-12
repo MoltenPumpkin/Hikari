@@ -1,0 +1,17 @@
+[package]
+name = "hikari-intents"
+description = "Hikari's offline command router: command files, slot parsers, fuzzy matching and multi-command splitting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+jiff.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

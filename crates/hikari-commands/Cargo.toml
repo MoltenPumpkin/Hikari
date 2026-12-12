@@ -1,0 +1,27 @@
+[package]
+name = "hikari-commands"
+description = "Hikari's built-in commands: the command files, their handlers, timers and alarms"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+hikari-core.workspace = true
+hikari-intents.workspace = true
+jiff.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+x11rb.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

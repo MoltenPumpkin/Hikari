@@ -1,0 +1,25 @@
+# Apps: anything with a .desktop entry (the apps in your menu).
+
+[[command]]
+id = "app.open"
+summary = "Open an app"
+phrases = ["(open|launch|start|run|load) [up] [the] {app}", "(open|launch|start) [the] {app} (app|application|program)", "fire up {app}", "can you open {app}"]
+examples = ["open firefox", "launch the terminal", "start spotify", "open up the calculator", "fire up steam"]
+
+[[command]]
+id = "app.close"
+summary = "Close an app (politely, so it can ask to save)"
+phrases = ["(close|quit|exit) [the] {app}", "(close|quit|exit) [the] {app} (app|application|program|window)", "shut [down] [the] {app}", "kill [the] {app}"]
+examples = ["close firefox", "quit spotify", "close the terminal window"]
+
+[[command]]
+id = "app.focus"
+summary = "Switch to an app's window"
+phrases = ["(switch|go|change) to [the] {app}", "(focus|show) [me] [the] {app} [window]", "bring up [the] {app}"]
+examples = ["switch to firefox", "go to the terminal", "show me spotify"]
+
+[[command]]
+id = "app.running"
+summary = "List open apps"
+phrases = ["what (apps|programs|applications|windows) are (open|running)", "(list|show) [me] [the] (open|running) (apps|programs|applications|windows)", "what is open"]
+examples = ["what apps are open", "list the running programs", "what's open"]

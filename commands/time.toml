@@ -1,0 +1,56 @@
+# Time and date. See docs/commands.md for the file format.
+
+[[command]]
+id = "time.now"
+summary = "Say the current time"
+phrases = [
+  "what time is it [now|right now]",
+  "what is the [current] time",
+  "(tell|give) me the time",
+  "[the] current time",
+  "time [please|now]",
+  "do you (have|know) the time",
+  "what time do you have",
+  "check the time",
+]
+examples = ["what time is it", "what's the time", "tell me the time", "time please", "Hikari, what time is it right now?", "do you have the time"]
+
+[[command]]
+id = "time.date"
+summary = "Say today's date"
+phrases = [
+  "what is the date [today]",
+  "what is today date",
+  "what date is it [today]",
+  "(tell|give) me [today|the] date",
+  "today date",
+  "what is the date of today",
+  "what day of the month is it",
+]
+examples = ["what's the date", "what is today's date", "what date is it today", "tell me the date", "what day of the month is it"]
+
+[[command]]
+id = "time.day"
+summary = "Say the day of the week"
+phrases = [
+  "what day is it [today]",
+  "what day of the week is it",
+  "which day is it [today]",
+  "what is today",
+  "what day is today",
+]
+examples = ["what day is it", "what day of the week is it", "what day is today", "which day is it today"]
+
+[[command]]
+id = "time.in"
+summary = "World clock: the time in another city or country"
+phrases = [
+  "what time is it in {place}",
+  "what is the [current] time in {place}",
+  "[the] [current] time in {place}",
+  "{place} time",
+  "what time is it (over in|over there in) {place}",
+  "(tell|give) me the time in {place}",
+  "what is the time (over|over in|right now in) {place}",
+]
+examples = ["what time is it in Tokyo", "what's the time in New York", "time in London", "what time is it in India", "tell me the time in Sydney", "Japan time"]

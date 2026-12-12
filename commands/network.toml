@@ -1,0 +1,13 @@
+# Network status.
+
+[[command]]
+id = "network.status"
+summary = "Whether you're online, and on which network"
+phrases = ["am i (online|connected) [to the internet]", "(is|check) [the|my] (internet|network|wifi|connection) [working|up|down|status|connected]", "network status", "what (wifi|network) am i (on|connected to)", "how is my (internet|connection|wifi)", "is the internet (working|down|up)"]
+examples = ["am I online", "is the internet working", "network status", "what wifi am I on", "check my connection"]
+
+[[command]]
+id = "network.ip"
+summary = "Your local IP address"
+phrases = ["what is my [local] (ip|ip address)", "(show|tell) me my [local] ip [address]", "[my] [local] ip address", "what is the ip [address] of this (computer|machine)"]
+examples = ["what's my IP address", "tell me my ip", "ip address"]
