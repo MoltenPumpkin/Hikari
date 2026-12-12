@@ -19,7 +19,15 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets
+      # RUSTFLAGS only covers compiler warnings; this also fails on cargo's
+      # own (manifest) warnings, such as an unused workspace dependency.
+      - name: Clippy, with no warnings of any kind
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          cargo clippy --workspace --all-targets 2>&1 | tee clippy.log
+          if grep -q '^warning' clippy.log; then echo "::error::cargo printed warnings"; exit 1; fi
 
   distro:
     name: Test on ${{ matrix.name }}

@@ -20,7 +20,6 @@ authors = ["The Hikari contributors"]
 hikari-core = { path = "crates/hikari-core" }
 hikari-detect = { path = "crates/hikari-detect" }
 hikari-display = { path = "crates/hikari-display" }
-hikari-ui = { path = "crates/hikari-ui" }
 
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
