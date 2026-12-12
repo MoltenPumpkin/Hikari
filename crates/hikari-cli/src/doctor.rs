@@ -155,6 +155,9 @@ fn render(out: &mut String, host: &Host, paths: &Paths, d: &hikari_detect::Detec
         }
         _ => {}
     }
+    if (s.text_scale - 1.0).abs() > f64::EPSILON {
+        row(out, "Text size", format!("{}× {}", s.text_scale, dim("(accessibility setting; separate from UI scale)")));
+    }
     row(out, "D-Bus session", yes_no(s.dbus_session));
 
     section(out, "HARDWARE");
@@ -174,10 +177,14 @@ fn render(out: &mut String, host: &Host, paths: &Paths, d: &hikari_detect::Detec
     }
     for (i, g) in p.gpus.iter().enumerate() {
         let name = g.name.clone().unwrap_or_else(|| g.pci_id.clone());
-        let mut bits = vec![
-            format!("{} {name}", g.vendor),
-            dim(&format!("({})", if g.driver.is_empty() { "no driver" } else { &g.driver })),
-        ];
+        let vendor = match g.vendor.as_str() {
+            "intel" => "Intel",
+            "amd" => "AMD",
+            "nvidia" => "NVIDIA",
+            other => other,
+        };
+        let driver = if g.driver.is_empty() { "no driver" } else { &g.driver };
+        let mut bits = vec![format!("{vendor} {name} {}", dim(&format!("({driver})")))];
         bits.push(if g.integrated { "integrated".into() } else { "discrete".into() });
         if let Some(v) = g.vram_bytes {
             bits.push(format!("{} VRAM", style::bytes(v)));

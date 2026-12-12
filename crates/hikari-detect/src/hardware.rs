@@ -339,13 +339,14 @@ pub fn detect_sensors(host: &Host) -> Vec<SensorChip> {
             let base = format!("/sys/class/hwmon/{hw}");
             let name = host.read_trim(format!("{base}/name"))?;
             let files = host.list(&base);
-            let temperatures = files
+            let temperatures: Vec<_> = files
                 .iter()
                 .filter_map(|f| f.strip_suffix("_input").filter(|p| p.starts_with("temp")))
                 .map(|p| host.read_trim(format!("{base}/{p}_label")).unwrap_or_else(|| p.to_string()))
                 .collect();
             let fans = files.iter().filter(|f| f.starts_with("fan") && f.ends_with("_input")).count() as u32;
-            Some(SensorChip { name, temperatures, fans })
+            // Batteries and USB-C ports register hwmon devices with no sensors.
+            (!temperatures.is_empty() || fans > 0).then_some(SensorChip { name, temperatures, fans })
         })
         .collect()
 }
@@ -476,8 +477,11 @@ mod tests {
             .file("sys/class/hwmon/hwmon0/temp1_input", "45000")
             .file("sys/class/hwmon/hwmon0/temp1_label", "Tctl")
             .file("sys/class/hwmon/hwmon1/name", "cros_ec")
-            .file("sys/class/hwmon/hwmon1/fan1_input", "2100");
+            .file("sys/class/hwmon/hwmon1/fan1_input", "2100")
+            .file("sys/class/hwmon/hwmon2/name", "ucsi_source_psy_USBC000:001")
+            .file("sys/class/hwmon/hwmon2/in0_input", "5000");
         let s = detect_sensors(&fx.host(&[]));
+        assert_eq!(s.len(), 2, "chips without temperatures or fans are dropped");
         assert_eq!(s[0].temperatures, ["Tctl"]);
         assert_eq!(s[1].fans, 1);
     }

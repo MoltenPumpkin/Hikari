@@ -132,6 +132,7 @@ pub fn build_session(host: &Host, wayland: Option<&WaylandProbe>, x11: Option<&X
     let wayland_support = wayland.map(|w| support_from_globals(&w.globals)).unwrap_or_default();
     let window_manager = x11.and_then(|x| x.wm_name.clone());
     let desktop = desktop_from_env(host).or_else(|| window_manager.as_deref().and_then(normalize_desktop));
+    let text_scale = crate::monitors::text_scale(host, desktop.as_deref());
     SessionInfo {
         compositing: match display_server {
             DisplayServer::Wayland => true,
@@ -142,6 +143,7 @@ pub fn build_session(host: &Host, wayland: Option<&WaylandProbe>, x11: Option<&X
         window_manager,
         x11_available: x11.is_some(),
         dbus_session: has_session_bus(host),
+        text_scale,
         wayland: wayland_support,
     }
 }

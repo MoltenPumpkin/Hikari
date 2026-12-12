@@ -193,6 +193,13 @@ async fn detect_location(
     }
     if opts.network {
         if let Some(loc) = location::ip_lookup(&opts.ip_provider, Duration::from_secs(4)).await {
+            if buses.system.is_some() {
+                warnings.push(
+                    "GeoClue gave no location, so an approximate one from your IP address was used. \
+                     Set [location] in system.toml for an exact one."
+                        .into(),
+                );
+            }
             return Some(loc);
         }
         warnings.push(

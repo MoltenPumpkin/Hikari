@@ -162,6 +162,8 @@ pub struct SessionInfo {
     pub compositing: bool,
     /// Whether a D-Bus session bus is reachable.
     pub dbus_session: bool,
+    /// The desktop's text-size multiplier (accessibility setting), separate from UI scale.
+    pub text_scale: f64,
     /// Wayland protocol support; empty on X11.
     pub wayland: WaylandSupport,
 }
@@ -175,6 +177,7 @@ impl Default for SessionInfo {
             x11_available: false,
             compositing: false,
             dbus_session: false,
+            text_scale: 1.0,
             wayland: WaylandSupport::default(),
         }
     }

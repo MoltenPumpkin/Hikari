@@ -205,26 +205,41 @@ pub fn auto_scale(m: &Monitor) -> f64 {
     }
 }
 
-/// The global X11 scale the desktop applies, from its settings or `Xft.dpi`.
-pub fn x11_global_scale(host: &Host, desktop: Option<&str>, xft_dpi: Option<f64>) -> Option<f64> {
-    let schema = match desktop {
+fn interface_schema(desktop: Option<&str>) -> Option<&'static str> {
+    match desktop {
         Some("cinnamon") => Some("org.cinnamon.desktop.interface"),
         Some("gnome" | "budgie" | "unity" | "pantheon") => Some("org.gnome.desktop.interface"),
         Some("mate") => Some("org.mate.interface"),
         _ => None,
-    };
+    }
+}
+
+fn gsettings_number(host: &Host, schema: &str, key: &str) -> Option<f64> {
+    host.run("gsettings", &["get", schema, key])?.split_whitespace().last()?.parse::<f64>().ok()
+}
+
+/// The desktop's text-scaling factor (Accessibility > Text size), 1.0 when unset.
+pub fn text_scale(host: &Host, desktop: Option<&str>) -> f64 {
+    let Some(schema) = interface_schema(desktop) else { return 1.0 };
+    gsettings_number(host, schema, "text-scaling-factor").filter(|f| *f > 0.0).unwrap_or(1.0)
+}
+
+/// The global X11 user-interface scale the desktop applies.
+///
+/// On X11, Cinnamon and GNOME set `Xft.dpi` to 96 × UI scale × text scale,
+/// so the text-scaling factor is divided back out: a 1.25 text size on a
+/// 1x desktop is not a 1.25x interface.
+pub fn x11_global_scale(host: &Host, desktop: Option<&str>, xft_dpi: Option<f64>) -> Option<f64> {
+    let schema = interface_schema(desktop);
     let key = if desktop == Some("mate") { "window-scaling-factor" } else { "scaling-factor" };
-    if let Some(factor) = schema
-        .and_then(|s| host.run("gsettings", &["get", s, key]))
-        .and_then(|v| v.split_whitespace().last()?.parse::<f64>().ok())
-        .filter(|f| *f > 0.0)
-    {
+    if let Some(factor) = schema.and_then(|s| gsettings_number(host, s, key)).filter(|f| *f > 0.0) {
         return Some(factor);
     }
     if let Some(s) = host.env("GDK_SCALE").and_then(|v| v.parse::<f64>().ok()).filter(|f| *f > 0.0) {
         return Some(s);
     }
-    xft_dpi.filter(|d| (*d - 96.0).abs() > 1.0).map(|d| ((d / 96.0) * 4.0).round() / 4.0)
+    let text = text_scale(host, desktop);
+    xft_dpi.map(|d| ((d / 96.0 / text) * 4.0).round() / 4.0).filter(|s| (*s - 1.0).abs() > f64::EPSILON)
 }
 
 #[cfg(test)]
@@ -350,5 +365,13 @@ mod tests {
         let host = fx.host_with(&[], auto);
         assert_eq!(x11_global_scale(&host, Some("cinnamon"), Some(144.0)), Some(1.5));
         assert_eq!(x11_global_scale(&host, Some("cinnamon"), Some(96.0)), None);
+
+        // Text size 1.25 on a 1x desktop gives Xft.dpi 120: that is not a 1.25x interface.
+        let text = FakeRunner::default()
+            .with("gsettings get org.cinnamon.desktop.interface scaling-factor", "uint32 0\n")
+            .with("gsettings get org.cinnamon.desktop.interface text-scaling-factor", "1.25\n");
+        let host = fx.host_with(&[], text);
+        assert_eq!(x11_global_scale(&host, Some("cinnamon"), Some(120.0)), None);
+        assert_eq!(text_scale(&host, Some("cinnamon")), 1.25);
     }
 }

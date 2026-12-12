@@ -86,14 +86,21 @@ impl Edid {
             .as_ref()
             .map(|s| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
             .filter(|s| !s.is_empty())
-            .or_else(|| (self.serial_number != 0).then(|| self.serial_number.to_string()))
+            .or_else(|| self.real_serial_number().map(|n| n.to_string()))
             .unwrap_or_else(|| format!("h{:08x}", self.hash));
         format!("{}-{:04X}-{}", self.vendor_code, self.product, serial)
     }
 
-    /// The serial number as shown to people, if the monitor reports one.
+    /// The numeric serial, unless it is a placeholder. Many monitors report
+    /// 0x01010101 or all-ones for every unit, which would make identical
+    /// models indistinguishable.
+    fn real_serial_number(&self) -> Option<u32> {
+        (!matches!(self.serial_number, 0 | 0x0101_0101 | 0xFFFF_FFFF | 0x1234_5678)).then_some(self.serial_number)
+    }
+
+    /// The serial number as shown to people, if the monitor reports a real one.
     pub fn serial(&self) -> Option<String> {
-        self.serial_text.clone().or_else(|| (self.serial_number != 0).then(|| self.serial_number.to_string()))
+        self.serial_text.clone().or_else(|| self.real_serial_number().map(|n| n.to_string()))
     }
 }
 
@@ -103,11 +110,8 @@ fn fnv1a(bytes: &[u8]) -> u32 {
 
 /// A human name for a PNP manufacturer code, using `pnp.ids` when installed.
 pub fn vendor_name(code: &str, pnp_ids: Option<&str>) -> String {
-    if let Some(name) = pnp_ids.and_then(|text| {
-        text.lines().find_map(|l| l.strip_prefix(code)?.strip_prefix('\t').map(|n| n.trim().to_string()))
-    }) {
-        return name;
-    }
+    // Short brand names first: pnp.ids has legal names such as
+    // "GIGA-BYTE TECHNOLOGY CO., LTD.", which are too long for a HUD label.
     let known = match code {
         "ACR" => "Acer",
         "AOC" => "AOC",
@@ -120,22 +124,28 @@ pub fn vendor_name(code: &str, pnp_ids: Option<&str>) -> String {
         "DEL" => "Dell",
         "ENC" => "EIZO",
         "GBT" => "Gigabyte",
-        "GSM" => "LG Electronics",
+        "GSM" => "LG",
         "HPN" | "HWP" => "HP",
         "IVO" => "InfoVision",
         "LEN" => "Lenovo",
         "LGD" => "LG Display",
         "MSI" => "MSI",
-        "NCP" => "Nreal",
         "PHL" => "Philips",
         "SAM" => "Samsung",
         "SDC" => "Samsung Display",
         "SHP" => "Sharp",
         "SNY" => "Sony",
         "VSC" => "ViewSonic",
-        _ => code,
+        _ => "",
     };
-    known.to_string()
+    if !known.is_empty() {
+        return known.to_string();
+    }
+    pnp_ids
+        .and_then(|text| {
+            text.lines().find_map(|l| l.strip_prefix(code)?.strip_prefix('\t').map(|n| n.trim().to_string()))
+        })
+        .unwrap_or_else(|| code.to_string())
 }
 
 #[cfg(test)]
@@ -203,6 +213,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn placeholder_serials_are_ignored() {
+        let mut bytes = sample("GBT", 0x273E, None, "M27UP");
+        bytes[12..16].copy_from_slice(&0x0101_0101u32.to_le_bytes());
+        let e = Edid::parse(&bytes).unwrap();
+        assert_eq!(e.serial(), None);
+        assert!(e.stable_id().starts_with("GBT-273E-h"), "{}", e.stable_id());
+
+        bytes[12..16].copy_from_slice(&123_456u32.to_le_bytes());
+        assert_eq!(Edid::parse(&bytes).unwrap().stable_id(), "GBT-273E-123456");
+    }
+
+    #[test]
     fn rejects_garbage() {
         assert!(Edid::parse(&[0u8; 128]).is_none());
         assert!(Edid::parse(&[]).is_none());
@@ -212,6 +234,7 @@ pub(crate) mod tests {
     fn vendor_names() {
         assert_eq!(vendor_name("DEL", None), "Dell");
         assert_eq!(vendor_name("XYZ", Some("XYZ\tExample Corp\n")), "Example Corp");
+        assert_eq!(vendor_name("GBT", Some("GBT\tGIGA-BYTE TECHNOLOGY CO., LTD.\n")), "Gigabyte");
         assert_eq!(vendor_name("QQQ", None), "QQQ");
     }
 }
