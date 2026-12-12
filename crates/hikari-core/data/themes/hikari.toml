@@ -1,0 +1,20 @@
+# Hikari: the default. White-gold light on dark glass, with cyan detail.
+name = "Hikari"
+description = "White-gold and cyan on dark glass"
+glass_opacity = 0.86
+glow = 1.0
+
+[colors]
+background = "#04070c"
+primary = "#f4dcae"
+secondary = "#4fd6e6"
+text = "#e9eef4"
+text_dim = "#7f8c99"
+grid = "#4fd6e6"
+warning = "#ffb23e"
+critical = "#ff4757"
+claude = "#a98bff"
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

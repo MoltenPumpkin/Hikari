@@ -1,6 +1,6 @@
 [package]
 name = "hikari-core"
-description = "Shared types for Hikari: system profile, paths and layered configuration"
+description = "Shared types for Hikari: system profile, config, themes, IPC protocol and paths"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,9 +8,19 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+postcard.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
 toml.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
 
 [lints]
 workspace = true

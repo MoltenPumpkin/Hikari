@@ -8,8 +8,9 @@ Hikari runs on any distribution, desktop, display server (X11 or Wayland),
 audio server and GPU. It detects your machine and picks sensible defaults;
 every detected value can be overridden.
 
-> **Status: phase 1 of 9.** Hardware and environment detection and
-> `hikari doctor` work today. The daemon, HUD and voice loop come next.
+> **Status: phase 2 of 9.** Detection, `hikari doctor`, the background
+> service and the Core HUD (the orb and the clock) work today. Voice control
+> and the command library come next.
 
 ## Try it
 
@@ -42,6 +43,62 @@ dependencies with the exact install command for your distribution.
 `hikari doctor` exits with status 1 when a required dependency is missing,
 so scripts can check it.
 
+## Run Hikari
+
+```bash
+./target/release/hikari start
+```
+
+This starts `hikarid`, Hikari's background service, which opens the HUD on
+your primary monitor. Press Esc to hide it and `hikari toggle` to bring it
+back. Bind `hikari toggle` to Super+H in your desktop's keyboard settings for
+now; Hikari registers the shortcut itself in phase 9.
+
+| Command | What it does |
+|---|---|
+| `hikari start` / `hikari stop` | Start or stop Hikari (`--hidden` starts without showing the HUD) |
+| `hikari status` | Whether the service and the UI are running, which monitor the HUD uses, warnings |
+| `hikari show` / `hide` / `toggle` | Show or hide the HUD; `show` and `toggle` start Hikari if needed |
+| `hikari theme` | List themes; `hikari theme arctic` switches and saves (`--session` to not save) |
+| `hikari demo` | A 20-second run through every orb state |
+| `hikari orb listening` | Set the orb by hand: `idle`, `listening`, `thinking`, `speaking`; add `--claude` for Claude's colour |
+| `hikari caption "text"` | Show text under the orb (`--heard` for a transcript, no text to clear) |
+| `hikari reload` | Re-read settings and themes (they also reload by themselves when the files change) |
+
+The HUD shows the time and date in your locale's format, a greeting, the orb,
+what Hikari heard or is saying, and a ruler marking how far through the day
+you are. The orb has four states (idle, listening, thinking, speaking) and
+turns violet whenever Claude is the one thinking or speaking.
+
+`hikari-shell --preview` opens the HUD in a normal window without the service,
+looping the demo. Add `--theme phosphor`, `--state thinking --claude`, or
+`--screenshot hud.png` to save an image.
+
+### Themes
+
+Four themes are built in: **Hikari** (white-gold and cyan, the default),
+**Crimson Forge** (red and gold), **Arctic** (icy blue and white) and
+**Phosphor** (green terminal). Make your own in
+`~/.config/hikari/themes/`; see [docs/configuration.md](docs/configuration.md).
+
+### Displays and compositors
+
+| Session | How the HUD is placed |
+|---|---|
+| X11 (Cinnamon, MATE, Xfce, KDE on X11, i3, …) | Moved onto the chosen monitor, then made fullscreen with EWMH hints; translucent when a compositor runs |
+| Wayland (Sway, Hyprland, KDE, GNOME, …) | Fullscreen on the output the compositor chooses; per-output placement and layer-shell surfaces arrive in phase 4 |
+
+On X11, the HUD keeps the compositor on for its window so the glass
+background stays translucent while fullscreen.
+
+### Resource use
+
+With the HUD hidden, `hikarid` and `hikari-shell` measured 0% CPU and about
+30 MiB of memory together. With the HUD showing, the parts of the orb that
+are not moving are cached and the window redraws at 20 frames per second
+when idle (10 on battery), 60 only while something changes. The frame rates
+are configurable.
+
 ## What Hikari detects
 
 | Area | Source |
@@ -73,14 +130,25 @@ See [docs/configuration.md](docs/configuration.md).
 
 | Crate | Purpose |
 |---|---|
-| `hikari-core` | Shared types: the system profile, XDG paths, override layering |
+| `hikari-core` | Shared types: the system profile, settings, themes, the IPC protocol, XDG paths, logging |
 | `hikari-detect` | Hardware and environment detection, hotplug, dependency checks |
+| `hikari-display` | Choosing a monitor and placing windows on it |
+| `hikari-daemon` | `hikarid`: the background service; supervises the UI and restarts it if it crashes |
+| `hikari-ui` | `hikari-shell`: the HUD, its drawing components and the orb |
 | `hikari-cli` | The `hikari` command |
 
-More crates (audio, intents, commands, llm, boot, display, widgets, ui)
-arrive in later phases.
+The service, UI and CLI talk over a Unix socket in `$XDG_RUNTIME_DIR/hikari/`
+that only your user can open. Logs rotate daily in `~/.local/state/hikari/`
+and a week is kept.
+
+More crates (audio, intents, commands, llm, boot, widgets) arrive in later
+phases.
 
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
 your option.
+
+The bundled fonts, [Jost](https://github.com/indestructible-type/Jost) and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), are under the
+SIL Open Font License 1.1; see `crates/hikari-ui/assets/fonts/`.

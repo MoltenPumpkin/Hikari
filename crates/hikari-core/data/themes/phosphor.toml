@@ -1,0 +1,21 @@
+# Phosphor: a green monochrome terminal. Alerts and Claude keep their own hues
+# so they stay recognisable.
+name = "Phosphor"
+description = "Green monochrome terminal"
+glass_opacity = 0.92
+glow = 1.2
+
+[colors]
+background = "#020702"
+primary = "#8dff8a"
+secondary = "#3fdc5a"
+text = "#b6ffb4"
+text_dim = "#4b8c4f"
+grid = "#3fdc5a"
+warning = "#e8ff5a"
+critical = "#ff5f52"
+claude = "#b993ff"
+
+[fonts]
+sans = "JetBrains Mono"
+mono = "JetBrains Mono"

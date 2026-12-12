@@ -64,6 +64,26 @@ impl Paths {
         self.cache.join("profile.toml")
     }
 
+    /// Hikari's own settings file.
+    pub fn config_file(&self) -> PathBuf {
+        self.config.join("hikari.toml")
+    }
+
+    /// The directory of user themes.
+    pub fn themes(&self) -> PathBuf {
+        self.config.join("themes")
+    }
+
+    /// The daemon's socket.
+    pub fn socket(&self) -> PathBuf {
+        self.runtime.join("hikari.sock")
+    }
+
+    /// Where log files go.
+    pub fn logs(&self) -> PathBuf {
+        self.state.clone()
+    }
+
     /// Create `dir` and its parents if missing.
     pub fn ensure(dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)

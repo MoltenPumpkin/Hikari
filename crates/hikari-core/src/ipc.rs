@@ -1,0 +1,403 @@
+//! The protocol between `hikarid`, the `hikari-shell` UI and the `hikari` CLI.
+//!
+//! Everything goes over one Unix socket, `$XDG_RUNTIME_DIR/hikari/hikari.sock`,
+//! which only the user's own processes may use. Each message is a frame: a
+//! little-endian `u32` length followed by a postcard-encoded value.
+//!
+//! A connection starts with the client's [`Hello`] and the daemon's
+//! [`Welcome`]. After that:
+//! * a **CLI** client sends one [`Request`] and reads one [`Reply`];
+//! * a **shell** client receives [`ToShell`] messages and sends [`FromShell`].
+
+use crate::config::UiConfig;
+use crate::theme::Theme;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::io;
+use std::path::Path;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::UnixStream;
+
+/// Bumped whenever a message changes shape. Both sides must match.
+pub const PROTOCOL: u32 = 1;
+
+/// Largest frame accepted, to bound memory if a peer misbehaves.
+pub const MAX_FRAME: usize = 4 << 20;
+
+// ------------------------------------------------------------------ handshake
+
+/// What kind of client is connecting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Role {
+    Cli,
+    Shell,
+}
+
+/// The first message a client sends.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: u32,
+    pub role: Role,
+    /// The client's package version, for diagnostics.
+    pub version: String,
+}
+
+impl Hello {
+    pub fn new(role: Role) -> Self {
+        Self { protocol: PROTOCOL, role, version: env!("CARGO_PKG_VERSION").into() }
+    }
+}
+
+/// The daemon's answer to [`Hello`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Welcome {
+    Accepted { version: String },
+    Rejected { reason: String },
+}
+
+// ------------------------------------------------------------------ voice
+
+/// What the voice pipeline is doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VoicePhase {
+    #[default]
+    Idle,
+    Listening,
+    Thinking,
+    Speaking,
+}
+
+impl VoicePhase {
+    pub const ALL: [VoicePhase; 4] = [Self::Idle, Self::Listening, Self::Thinking, Self::Speaking];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Listening => "listening",
+            Self::Thinking => "thinking",
+            Self::Speaking => "speaking",
+        }
+    }
+}
+
+impl std::str::FromStr for VoicePhase {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.as_str().eq_ignore_ascii_case(s.trim()))
+            .ok_or_else(|| format!("`{s}` is not one of idle, listening, thinking, speaking"))
+    }
+}
+
+/// Who a response comes from. Claude is always shown in its own colour.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Speaker {
+    #[default]
+    Hikari,
+    Claude,
+}
+
+/// The orb's input: phase, speaker and the current audio level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct VoiceState {
+    pub phase: VoicePhase,
+    pub speaker: Speaker,
+    /// Microphone level while listening, or output level while speaking (0 to 1).
+    pub level: f32,
+}
+
+/// Text under the orb: what Hikari heard, or what it is saying.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Caption {
+    pub text: String,
+    pub kind: CaptionKind,
+    pub speaker: Speaker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptionKind {
+    /// A transcript of what the user said.
+    Heard,
+    /// What Hikari (or Claude) is saying.
+    Said,
+}
+
+// ------------------------------------------------------------------ CLI
+
+/// A one-shot command from the CLI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    Status,
+    Show,
+    Hide,
+    Toggle,
+    /// Set the orb state by hand (for testing until the voice loop exists).
+    Voice(VoiceState),
+    /// Show or clear the caption.
+    Caption(Option<Caption>),
+    /// Play a short sequence of every orb state.
+    Demo,
+    /// Switch theme; `persist` also writes it to hikari.toml.
+    SetTheme {
+        id: String,
+        persist: bool,
+    },
+    ListThemes,
+    /// Re-read the config and theme files now.
+    Reload,
+    Shutdown,
+}
+
+/// The daemon's answer to a [`Request`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Reply {
+    Done(String),
+    Status(Box<Status>),
+    Themes { current: String, themes: Vec<ThemeSummary> },
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemeSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+/// A snapshot for `hikari status`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    pub version: String,
+    pub pid: u32,
+    pub uptime_secs: u64,
+    pub hud_visible: bool,
+    pub shell: ShellStatus,
+    pub theme: String,
+    /// The monitor the HUD uses, described for people.
+    pub screen: Option<String>,
+    pub voice: VoiceState,
+    /// Config and theme problems.
+    pub warnings: Vec<String>,
+}
+
+/// The UI process, as the daemon sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ShellStatus {
+    /// Not started, with the reason (no display, or `--no-shell`).
+    Off(String),
+    Starting,
+    Running {
+        pid: u32,
+    },
+    /// Crashed and will be restarted.
+    Restarting {
+        attempt: u32,
+    },
+    /// Crashed too often; the daemon stopped restarting it.
+    Failed(String),
+}
+
+// ------------------------------------------------------------------ shell
+
+/// Daemon → shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ToShell {
+    /// Everything the UI needs to draw. Sent on connect and whenever it changes.
+    Setup(Box<ShellSetup>),
+    Visible(bool),
+    Voice(VoiceState),
+    Caption(Option<Caption>),
+    /// Exit cleanly (the daemon is stopping).
+    Quit,
+}
+
+/// Shell → daemon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum FromShell {
+    /// The user closed the HUD from the UI (Esc).
+    Dismissed,
+    /// Something went wrong that the daemon should log.
+    Problem(String),
+}
+
+/// What the UI draws with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShellSetup {
+    pub theme: Theme,
+    pub ui: UiConfig,
+    /// The monitor to show the HUD on; `None` lets the window system choose.
+    pub screen: Option<Screen>,
+    pub session: SessionFacts,
+    pub clock: ClockFacts,
+    /// What Hikari calls the user.
+    pub user_name: String,
+    pub on_battery: bool,
+}
+
+/// A monitor, in the form the UI needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Screen {
+    pub id: String,
+    pub connector: String,
+    /// "Gigabyte M27UP", or the connector when unknown.
+    pub label: String,
+    pub internal: bool,
+    /// Geometry in the window system's coordinates (physical pixels on X11).
+    pub x: i32,
+    pub y: i32,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub scale: f64,
+    pub refresh_mhz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionFacts {
+    /// `x11`, `wayland`, …
+    pub display_server: String,
+    pub desktop: Option<String>,
+    /// Translucency works (a compositor is running).
+    pub compositing: bool,
+    /// Desktop text-size multiplier.
+    pub text_scale: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClockFacts {
+    pub clock_24h: bool,
+    /// IANA zone, e.g. `America/Denver`.
+    pub timezone: String,
+    /// BCP 47 tag, e.g. `en-US`.
+    pub language: String,
+}
+
+// ------------------------------------------------------------------ framing
+
+/// Write one frame.
+pub async fn write_frame<W, T>(w: &mut W, msg: &T) -> io::Result<()>
+where
+    W: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    let body = postcard::to_stdvec(msg).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if body.len() > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
+    }
+    let mut buf = Vec::with_capacity(4 + body.len());
+    buf.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&body);
+    w.write_all(&buf).await?;
+    w.flush().await
+}
+
+/// Read one frame. `Ok(None)` means the peer closed the connection cleanly.
+///
+/// Not cancellation-safe: read from a dedicated task, not inside `select!`.
+pub async fn read_frame<R, T>(r: &mut R) -> io::Result<Option<T>>
+where
+    R: AsyncRead + Unpin,
+    T: DeserializeOwned,
+{
+    let mut len = [0u8; 4];
+    match r.read_exact(&mut len).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_le_bytes(len) as usize;
+    if len > MAX_FRAME {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("frame of {len} bytes is too large")));
+    }
+    let mut body = vec![0u8; len];
+    r.read_exact(&mut body).await?;
+    postcard::from_bytes(&body).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Connect and complete the handshake.
+pub async fn connect(socket: &Path, role: Role) -> io::Result<UnixStream> {
+    let mut stream = UnixStream::connect(socket).await?;
+    write_frame(&mut stream, &Hello::new(role)).await?;
+    match read_frame::<_, Welcome>(&mut stream).await? {
+        Some(Welcome::Accepted { .. }) => Ok(stream),
+        Some(Welcome::Rejected { reason }) => Err(io::Error::new(io::ErrorKind::ConnectionRefused, reason)),
+        None => Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the daemon closed the connection")),
+    }
+}
+
+/// Send one request and wait for its reply.
+pub async fn request(socket: &Path, req: &Request) -> io::Result<Reply> {
+    let mut stream = connect(socket, Role::Cli).await?;
+    write_frame(&mut stream, req).await?;
+    read_frame(&mut stream)
+        .await?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::ConnectionAborted, "the daemon closed the connection"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Themes;
+
+    fn setup() -> ShellSetup {
+        ShellSetup {
+            theme: Themes::built_in().get_or_default("arctic").clone(),
+            ui: UiConfig { opacity: Some(0.5), ..Default::default() },
+            screen: Some(Screen {
+                id: "GBT-273E-h93c1f187".into(),
+                connector: "DP-1".into(),
+                label: "Gigabyte M27UP".into(),
+                internal: false,
+                x: 1920,
+                y: 0,
+                width_px: 3840,
+                height_px: 2160,
+                scale: 1.0,
+                refresh_mhz: 60_000,
+            }),
+            session: SessionFacts {
+                display_server: "x11".into(),
+                desktop: Some("cinnamon".into()),
+                compositing: true,
+                text_scale: 1.25,
+            },
+            clock: ClockFacts { clock_24h: false, timezone: "America/Denver".into(), language: "en-US".into() },
+            user_name: "Liam".into(),
+            on_battery: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn every_shell_message_round_trips() {
+        let msgs = vec![
+            ToShell::Setup(Box::new(setup())),
+            ToShell::Visible(true),
+            ToShell::Voice(VoiceState { phase: VoicePhase::Speaking, speaker: Speaker::Claude, level: 0.4 }),
+            ToShell::Caption(Some(Caption { text: "hi".into(), kind: CaptionKind::Said, speaker: Speaker::Hikari })),
+            ToShell::Caption(None),
+            ToShell::Quit,
+        ];
+        let (mut a, mut b) = tokio::io::duplex(1 << 16);
+        for m in &msgs {
+            write_frame(&mut a, m).await.unwrap();
+        }
+        drop(a);
+        for m in &msgs {
+            assert_eq!(&read_frame::<_, ToShell>(&mut b).await.unwrap().unwrap(), m);
+        }
+        assert!(read_frame::<_, ToShell>(&mut b).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn oversized_frames_are_refused() {
+        let (mut a, mut b) = tokio::io::duplex(64);
+        a.write_all(&(u32::MAX).to_le_bytes()).await.unwrap();
+        let err = read_frame::<_, Request>(&mut b).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn phases_parse() {
+        assert_eq!("Listening".parse::<VoicePhase>(), Ok(VoicePhase::Listening));
+        assert!("singing".parse::<VoicePhase>().is_err());
+    }
+}

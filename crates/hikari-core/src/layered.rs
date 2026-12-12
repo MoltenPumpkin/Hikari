@@ -45,6 +45,11 @@ where
     Ok(Layered { value, overridden: kept, unknown })
 }
 
+/// Deep-merge `over` into `base`: tables merge key by key, anything else replaces.
+pub fn merge(base: &mut Table, over: &Table) {
+    merge_table(base, over, "", &mut Vec::new());
+}
+
 fn merge_table(base: &mut Table, over: &Table, prefix: &str, touched: &mut Vec<String>) {
     for (key, value) in over {
         let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };

@@ -1,0 +1,20 @@
+# Crimson Forge: molten gold over deep red.
+name = "Crimson Forge"
+description = "Red and gold, like a forge at night"
+glass_opacity = 0.88
+glow = 1.1
+
+[colors]
+background = "#0c0405"
+primary = "#f6c768"
+secondary = "#ff5a4e"
+text = "#f6e9e4"
+text_dim = "#9a7f78"
+grid = "#ff5a4e"
+warning = "#ffa62b"
+critical = "#ff1f3d"
+claude = "#b48cff"
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

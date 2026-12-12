@@ -1,0 +1,20 @@
+# Arctic: ice white and glacier blue.
+name = "Arctic"
+description = "Icy blue and white"
+glass_opacity = 0.84
+glow = 0.9
+
+[colors]
+background = "#050a12"
+primary = "#eef7ff"
+secondary = "#7cc6ff"
+text = "#f2f8ff"
+text_dim = "#7d93aa"
+grid = "#7cc6ff"
+warning = "#ffc04d"
+critical = "#ff5468"
+claude = "#a990ff"
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

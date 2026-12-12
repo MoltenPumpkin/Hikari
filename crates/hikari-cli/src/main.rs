@@ -1,10 +1,12 @@
 //! `hikari`: the command-line entry point.
 
+mod control;
 mod doctor;
 mod style;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use hikari_core::ipc::{Request, VoicePhase};
 use hikari_core::paths::Paths;
 use hikari_detect::host::Host;
 
@@ -34,6 +36,65 @@ enum Command {
         #[arg(long)]
         offline: bool,
     },
+    /// Start Hikari in the background.
+    Start {
+        /// Show the HUD at start.
+        #[arg(long, conflicts_with = "hidden")]
+        visible: bool,
+        /// Keep the HUD hidden at start.
+        #[arg(long)]
+        hidden: bool,
+        /// Never use the network during detection.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Stop Hikari.
+    Stop,
+    /// Show whether Hikari is running and what it is doing.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the HUD (starting Hikari if needed).
+    Show,
+    /// Hide the HUD.
+    Hide,
+    /// Show or hide the HUD. Bind this to a key, e.g. Super+H.
+    Toggle,
+    /// Set the orb's state by hand (until the voice loop arrives in phase 3).
+    Orb {
+        /// idle, listening, thinking or speaking.
+        state: VoicePhase,
+        /// Show it as Claude's (violet).
+        #[arg(long)]
+        claude: bool,
+        /// Audio level, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        level: f32,
+    },
+    /// Show text under the orb, or clear it.
+    Caption {
+        /// The text; leave out to clear.
+        text: Option<String>,
+        /// Show it as something you said (quoted) rather than something Hikari says.
+        #[arg(long)]
+        heard: bool,
+        /// Show it as Claude's.
+        #[arg(long)]
+        claude: bool,
+    },
+    /// Play a 20-second demo of every orb state.
+    Demo,
+    /// List themes, or switch to one.
+    Theme {
+        /// The theme to switch to; leave out to list them.
+        id: Option<String>,
+        /// Only until Hikari restarts (do not save to hikari.toml).
+        #[arg(long)]
+        session: bool,
+    },
+    /// Re-read hikari.toml and the theme files now.
+    Reload,
 }
 
 fn main() -> Result<()> {
@@ -51,6 +112,26 @@ fn main() -> Result<()> {
                 let code = doctor::run(&host, &paths, args).await?;
                 std::process::exit(code);
             }
+            Command::Start { visible, hidden, offline } => {
+                let v = if visible {
+                    Some(true)
+                } else if hidden {
+                    Some(false)
+                } else {
+                    None
+                };
+                control::start(&paths, v, offline, false).await
+            }
+            Command::Stop => control::stop(&paths).await,
+            Command::Status { json } => control::status(&paths, json).await,
+            Command::Show => control::visibility(&paths, Request::Show).await,
+            Command::Hide => control::visibility(&paths, Request::Hide).await,
+            Command::Toggle => control::visibility(&paths, Request::Toggle).await,
+            Command::Orb { state, claude, level } => control::orb(&paths, state, claude, level).await,
+            Command::Caption { text, heard, claude } => control::caption(&paths, text, heard, claude).await,
+            Command::Demo => control::simple(&paths, Request::Demo).await,
+            Command::Theme { id, session } => control::theme(&paths, id, session).await,
+            Command::Reload => control::simple(&paths, Request::Reload).await,
             Command::Profile { json, cached, offline } => {
                 let profile = if cached {
                     hikari_detect::load_cache(&paths)

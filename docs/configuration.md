@@ -11,6 +11,67 @@ Hikari follows the XDG base-directory specification:
 
 Each honours its `XDG_*_HOME` variable.
 
+## Settings: `hikari.toml`
+
+`~/.config/hikari/hikari.toml` holds Hikari's own settings. Every key is
+optional, and the file reloads by itself when you save it. Misspelled keys
+are ignored and listed by `hikari status`.
+
+```toml
+# ~/.config/hikari/hikari.toml
+
+[ui]
+theme = "hikari"          # hikari, crimson-forge, arctic, phosphor, or your own
+monitor = "primary"       # primary, internal, external, largest, a connector
+                          # (DP-1), a monitor id from `hikari doctor`, or part
+                          # of its name ("M27UP")
+show_on_start = true
+reduced_motion = false    # no rotation, breathing or transitions
+idle_fps = 20             # frame rate for the slow idle motion
+battery_fps = 10          # the same, on battery
+active_fps = 60           # while listening, speaking or animating
+# opacity = 0.9           # glass opacity, overriding the theme (needs a compositor)
+clock_seconds = true
+```
+
+Text in the HUD follows your desktop's text-size setting (Cinnamon and GNOME
+"text scaling factor").
+
+## Themes
+
+A theme is a TOML file in `~/.config/hikari/themes/`; its file name is its id.
+Start from a built-in theme with `extends` and change only what you want:
+
+```toml
+# ~/.config/hikari/themes/dusk.toml
+extends = "arctic"
+name = "Dusk"
+description = "Arctic with a warm core"
+
+[colors]
+primary = "#ffc27a"
+```
+
+Then run `hikari theme dusk`. Every token:
+
+| Key | Meaning |
+|---|---|
+| `name`, `description` | Shown by `hikari theme` |
+| `glass_opacity` | Background opacity, 0 to 1, when a compositor allows translucency |
+| `glow` | Glow strength, 0 (off) to 3; 1 is the designed look |
+| `colors.background` | The glass behind everything |
+| `colors.primary` | Main glow: the orb at rest, key figures |
+| `colors.secondary` | Detail: rings, rulers, listening |
+| `colors.text`, `colors.text_dim` | Text, and secondary text |
+| `colors.grid` | Faint guide lines |
+| `colors.warning`, `colors.critical` | Alerts (amber and red by default) |
+| `colors.claude` | Anything Claude is doing or saying |
+| `fonts.sans`, `fonts.mono` | Font families; `Jost*` and `JetBrains Mono` are bundled, any installed font works |
+
+Colours are `#rgb`, `#rrggbb` or `#rrggbbaa`. A theme with a mistake is skipped
+and the problem is listed by `hikari status`; a theme file named after a
+built-in theme replaces it.
+
 ## Overriding detected values
 
 Hikari writes what it detects to `~/.cache/hikari/profile.toml`. To change
@@ -59,3 +120,10 @@ result for 24 hours. The default lookup service is
 
 To keep all lookups off the network, set `[location]` in `system.toml` or run
 `hikari doctor --offline`.
+
+## Logs and debugging
+
+`hikarid` and `hikari-shell` log to `~/.local/state/hikari/`, one file per
+process per day, keeping a week. Set `RUST_LOG=debug` (or pass `--log debug`)
+for more detail. `HIKARI_FRAME_TIMES=1 hikari-shell --preview` prints how long
+each HUD frame takes to build.

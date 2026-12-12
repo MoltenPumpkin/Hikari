@@ -1,0 +1,28 @@
+[package]
+name = "hikari-daemon"
+description = "hikarid: Hikari's background service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "hikarid"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+hikari-core.workspace = true
+hikari-detect.workspace = true
+hikari-display.workspace = true
+libc.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "process", "signal"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
