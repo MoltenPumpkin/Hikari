@@ -301,7 +301,7 @@ impl Widget for WorldClocks {
         let hero_w = (r.width * 0.22).clamp(220.0 * u, 380.0 * u).min(r.width);
         let hero = Rectangle { x: r.center_x() - hero_w / 2.0, y: r.y, width: hero_w, height: r.height };
         let side_w = ((r.width - hero_w) / 2.0 - gap).max(0.0);
-        let rows = ((r.height + gap) / (66.0 * u + gap)).floor().max(1.0) as usize;
+        let rows = ((r.height + gap) / (52.0 * u + gap)).floor().max(1.0) as usize;
         let cols = ((side_w + gap) / (150.0 * u + gap)).floor() as usize;
         let room = cols * rows;
         // Too many to show: spread the choice so the world stays covered.
@@ -338,9 +338,9 @@ impl Widget for WorldClocks {
             }
         });
         f.stroke(&frames, Stroke::default().with_color(color(c.secondary, 0.16 * cx.fade)).with_width(u));
-        let bracket = hud::corner_brackets(hero.position(), hero.size(), 14.0 * u, 1.0);
-        f.stroke(&bracket, Stroke::default().with_color(color(c.primary, 0.55 * cx.fade)).with_width(1.5 * u));
-        f.fill(&Path::rectangle(hero.position(), hero.size()), color(c.primary, 0.04 * cx.fade));
+        // Your card is framed like the others, only bigger.
+        let frame = Path::rectangle(hero.position(), hero.size());
+        f.stroke(&frame, Stroke::default().with_color(color(c.secondary, 0.16 * cx.fade)).with_width(u));
 
         for (side, group) in [west, east].iter().enumerate() {
             for (i, (city, z)) in group.iter().enumerate() {
@@ -365,12 +365,12 @@ impl Widget for WorldClocks {
                     f,
                     &cx.micro(8.0, c.secondary, 0.95),
                     &city.name.to_uppercase(),
-                    Point::new(p.x + pad, p.y + 12.0 * u),
+                    Point::new(p.x + pad, p.y + 10.0 * u),
                     p.width - 2.0 * pad - diff_w - 6.0 * u,
                     Anchor::Left,
                 );
-                diff_label.draw(f, &diff, Point::new(p.x + p.width - pad, p.y + 12.0 * u), Anchor::Right);
-                let big = (p.height * 0.34 / u).clamp(12.0, 26.0);
+                diff_label.draw(f, &diff, Point::new(p.x + p.width - pad, p.y + 10.0 * u), Anchor::Right);
+                let big = (p.height * 0.36 / u).clamp(12.0, 24.0);
                 cx.mono(Weight::Light, big, c.text, if night { 0.75 } else { 1.0 }).draw(
                     f,
                     &h24,
@@ -378,7 +378,7 @@ impl Widget for WorldClocks {
                     Anchor::Left,
                 );
                 let small = cx.mono(Weight::Normal, (big * 0.46).max(9.0), c.text_dim, 0.9);
-                small.draw(f, &h12, Point::new(p.x + pad, p.y + p.height - 11.0 * u), Anchor::Left);
+                small.draw(f, &h12, Point::new(p.x + pad, p.y + p.height - 9.0 * u), Anchor::Left);
                 // The day, when it is not yours.
                 let day = match z.date().cmp(&here.date()) {
                     std::cmp::Ordering::Greater => "TOMORROW",
@@ -389,7 +389,7 @@ impl Widget for WorldClocks {
                 cx.micro(7.0, tone, 0.7).draw(
                     f,
                     day,
-                    Point::new(p.x + p.width - pad, p.y + p.height - 11.0 * u),
+                    Point::new(p.x + p.width - pad, p.y + p.height - 9.0 * u),
                     Anchor::Right,
                 );
             }
@@ -411,7 +411,7 @@ impl Widget for WorldClocks {
         let (h24, h12) = both_times(&here);
         let cxp = hero.center_x();
         let top = hero.y + 16.0 * u;
-        cx.micro(8.0, c.primary, 0.95).draw(f, "YOU ARE HERE", Point::new(cxp, top), Anchor::Center);
+        cx.micro(8.0, c.secondary, 0.95).draw(f, "YOU ARE HERE", Point::new(cxp, top), Anchor::Center);
         let title = cx.sans(Weight::Light, 20.0, c.text, 1.0);
         draw_clipped(f, &title, &name, Point::new(cxp, top + 22.0 * u), hero.width - 24.0 * u, Anchor::Center);
         let secs = format!(":{:02}", here.second());
@@ -424,7 +424,7 @@ impl Widget for WorldClocks {
         let x0 = cxp - total / 2.0;
         let w = big.draw(f, &h24, Point::new(x0, y), Anchor::Left);
         side.draw(f, &secs, Point::new(x0 + w, y - size * 0.18), Anchor::Left);
-        cx.mono(Weight::Normal, (size / u * 0.3).clamp(11.0, 20.0), c.primary, 0.95).draw(
+        cx.mono(Weight::Normal, (size / u * 0.3).clamp(11.0, 20.0), c.text_dim, 0.9).draw(
             f,
             &h12,
             Point::new(cxp, y + size * 0.62),

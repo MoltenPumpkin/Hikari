@@ -3,39 +3,39 @@
 name = "Earth"
 description = "The globe with day and night, the Moon, the planets, and the time around the world"
 mode = "fullscreen"
-grid = [24, 16]
+grid = [24, 32]
 
 [[widgets]]
 kind = "header"
 at = [0, 0]
-size = [24, 1]
+size = [24, 2]
 
 [[widgets]]
 kind = "globe"
-at = [0, 1]
-size = [10, 10]
+at = [0, 2]
+size = [10, 22]
 
 [[widgets]]
 kind = "earth"
-at = [10, 1]
-size = [7, 5]
+at = [10, 2]
+size = [7, 11]
 
 [[widgets]]
 kind = "moon"
-at = [17, 1]
-size = [7, 5]
+at = [17, 2]
+size = [7, 11]
 
 [[widgets]]
 kind = "solar-system"
-at = [10, 6]
-size = [7, 5]
+at = [10, 13]
+size = [7, 11]
 
 [[widgets]]
 kind = "planets"
-at = [17, 6]
-size = [7, 5]
+at = [17, 13]
+size = [7, 11]
 
 [[widgets]]
 kind = "world-clocks"
-at = [0, 11]
-size = [24, 5]
+at = [0, 24]
+size = [24, 8]
