@@ -48,6 +48,8 @@ pub struct Model<'a> {
     pub link: Link,
     /// The orb is idle and settled, so its base layer can come from the cache.
     pub orb_still: bool,
+    /// What the media players are playing.
+    pub media: Option<&'a crate::media::MediaState>,
 }
 
 /// The canvas program: a cached layer for still line work and a fresh layer
@@ -334,6 +336,20 @@ fn draw_live(f: &mut Frame, m: &Model<'_>, l: &Layout) {
 
     draw_transcript(f, m, l, fade);
     draw_suggestions(f, m, l, fade);
+    if let Some(media) = m.media {
+        // Bottom left, under the transcript.
+        let place = crate::media::Place {
+            x: l.margin + 22.0 * u,
+            top: l.center.y + 292.0 * u,
+            width: PANEL_W * u,
+            u,
+            ts: l.ts,
+            theme: th,
+            fade,
+            time: m.time,
+        };
+        crate::media::draw(f, media, &place);
+    }
 
     // Caption: what was heard (quoted, dim) or what is being said.
     if let Some(cap) = m.caption {

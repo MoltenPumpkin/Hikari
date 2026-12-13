@@ -224,6 +224,34 @@ impl Commands {
         .map(|_| ())
     }
 
+    /// The player to show (playing first, else paused) and what it has
+    /// loaded; `None` when no player is open.
+    pub async fn media_snapshot(&self) -> Option<(media::Player, media::Details)> {
+        let player = media::current(&self.buses).await.ok()?;
+        let conn = self.buses.session().await.ok()?;
+        let details = media::details(conn, &player).await;
+        Some((player, details))
+    }
+
+    /// Pause every playing player; returns their bus names, to resume later.
+    pub async fn pause_players(&self) -> Vec<String> {
+        let mut paused = Vec::new();
+        for p in media::playing(&self.buses).await {
+            if media::action(&self.buses, &p, "Pause").await.is_ok() {
+                paused.push(p.bus_name);
+            }
+        }
+        paused
+    }
+
+    /// Resume players paused by [`Self::pause_players`].
+    pub async fn resume_players(&self, names: &[String]) {
+        for name in names {
+            let p = media::Player { bus_name: name.clone(), identity: String::new(), status: String::new() };
+            let _ = media::action(&self.buses, &p, "Play").await;
+        }
+    }
+
     fn spotify_on(&self, ctx: &Context) -> Result<(), String> {
         if ctx.spotify.enabled { Ok(()) } else { Err("Spotify is turned off in hikari.toml".into()) }
     }

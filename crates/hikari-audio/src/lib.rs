@@ -14,6 +14,7 @@ pub mod protocol;
 pub mod sherpa;
 pub mod sound;
 pub mod speaker;
+pub mod spectrum;
 pub mod worker;
 
 pub use protocol::{Event, Request, Sound};

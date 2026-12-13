@@ -146,6 +146,15 @@ pub struct VoiceConfig {
     pub unload_after_s: u32,
     /// Threads for the speech models (0 picks for this CPU).
     pub threads: u32,
+    /// Remove what the speakers play from what Hikari hears, using the sound
+    /// server's own echo canceller. `hikari echo-cancel on` sets this.
+    pub echo_cancel: bool,
+    /// While Hikari listens or answers, music on the speakers is turned down
+    /// to this share of its volume: 0.2 is a fifth, 1 leaves it alone, 0 pauses it.
+    pub duck_music: f32,
+    /// The wake word's sensitivity while music plays on the speakers, lower
+    /// than usual so a lyric is less likely to wake Hikari.
+    pub music_wake_sensitivity: f32,
 }
 
 impl Default for VoiceConfig {
@@ -165,6 +174,9 @@ impl Default for VoiceConfig {
             answer_window_s: 6.0,
             unload_after_s: 300,
             threads: 0,
+            echo_cancel: false,
+            duck_music: 0.2,
+            music_wake_sensitivity: 0.45,
         }
     }
 }
@@ -230,6 +242,8 @@ impl Config {
             ("speech_rate", &mut v.speech_rate, 0.5, 2.0),
             ("max_request_s", &mut v.max_request_s, 3.0, 60.0),
             ("answer_window_s", &mut v.answer_window_s, 2.0, 30.0),
+            ("duck_music", &mut v.duck_music, 0.0, 1.0),
+            ("music_wake_sensitivity", &mut v.music_wake_sensitivity, 0.0, 1.0),
         ] {
             if !(lo..=hi).contains(value) {
                 let clamped = value.clamp(lo, hi);

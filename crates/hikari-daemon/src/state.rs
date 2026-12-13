@@ -53,6 +53,8 @@ pub struct Inner {
     pub voice_screen: Option<String>,
     /// Monitors seen before (`Screen::id`), so a new one is welcomed once.
     pub seen: Vec<String>,
+    /// Music on the speakers, and how it is kept out of what Hikari hears.
+    pub music: crate::music::MusicState,
 }
 
 pub struct Daemon {
@@ -96,6 +98,7 @@ impl Daemon {
             moved_to: None,
             voice_screen: None,
             seen: crate::layout::load_seen(&paths),
+            music: Default::default(),
         };
         (inner.monitors, inner.monitors_warnings) = MonitorsConfig::load(&paths.monitors_file());
         crate::layout::remember_screens(&paths, &mut inner, true);
@@ -125,7 +128,7 @@ impl Daemon {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn broadcast(&self, msg: ToShell) {
+    pub(crate) fn broadcast(&self, msg: ToShell) {
         // No receivers just means no shell is connected yet.
         let _ = self.to_shells.send(msg);
     }
@@ -141,6 +144,7 @@ impl Daemon {
             ToShell::Caption(inner.caption.clone()),
             ToShell::Transcript(inner.transcript.clone()),
             ToShell::Live(inner.live.clone()),
+            ToShell::Media(inner.music.media.clone()),
             ToShell::Visible(inner.visible),
         ];
         (snapshot, rx)
@@ -312,7 +316,11 @@ impl Daemon {
     pub fn attending(&self) -> bool {
         let on = {
             let inner = self.lock();
-            inner.visible && inner.config.voice.enabled && inner.config.voice.listen_while_visible
+            inner.visible
+                && inner.config.voice.enabled
+                && inner.config.voice.listen_while_visible
+                // Music on the speakers would be heard as requests.
+                && inner.music.guard != hikari_core::ipc::MusicGuard::WakeWordOnly
         };
         on && self.talk.voice.is_running()
     }
@@ -424,6 +432,7 @@ impl Daemon {
                 .map(|p| if inner.manual_profile.is_some() { format!("{p} (chosen by hand)") } else { p }),
             voice: inner.voice,
             voice_engine: self.talk.voice.status(),
+            music: crate::music::status(&inner.music, inner.config.voice.echo_cancel),
             commands: self.talk.command_count(),
             warnings,
         }

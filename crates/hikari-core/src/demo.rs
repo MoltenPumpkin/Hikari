@@ -1,7 +1,10 @@
 //! The orb demo: a short script that walks through every voice state, used by
 //! `hikari demo` and by `hikari-shell --preview` until the voice loop exists.
 
-use crate::ipc::{Caption, CaptionKind, Live, Speaker, Suggestion, TranscriptLine, VoicePhase, VoiceState};
+use crate::ipc::{
+    Caption, CaptionKind, Live, Media, MediaLevels, MusicGuard, Speaker, Suggestion, TranscriptLine, VoicePhase,
+    VoiceState,
+};
 
 struct Step {
     phase: VoicePhase,
@@ -125,6 +128,44 @@ pub fn synthetic_level(t: f32) -> f32 {
     let phrase = 0.55 + 0.45 * (t * 1.7).sin();
     let grain = ((t * 37.0).sin() * (t * 23.0).cos()).abs() * 0.25;
     (0.12 + 0.7 * syllables * phrase + grain).clamp(0.0, 1.0)
+}
+
+/// A made-up song for previews.
+pub fn sample_media(guard: MusicGuard) -> Media {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    Media {
+        player: "Spotify".into(),
+        title: "Neon Harbour".into(),
+        artist: Some("The Lanterns".into()),
+        album: Some("Night Signals".into()),
+        playing: true,
+        position_ms: Some(83_000),
+        read_at_ms: now,
+        length_ms: Some(214_000),
+        guard,
+        ducked: false,
+    }
+}
+
+/// Made-up speaker levels at `t` seconds: a beat in the low bands, a melody
+/// wandering through the middle. `voice` is the microphone hearing you.
+pub fn sample_media_levels(t: f32, guard: MusicGuard, voice: f32) -> MediaLevels {
+    let beat = (t * std::f32::consts::TAU * 2.0).sin().max(0.0).powi(4);
+    let bands: Vec<f32> = (0..24)
+        .map(|k| {
+            let k = k as f32;
+            let body = 0.45 + 0.35 * (t * (0.9 + k * 0.13) + k * 0.7).sin();
+            let low = if k < 5.0 { 0.35 + 0.65 * beat } else { 1.0 };
+            (body * low * (1.0 - k / 34.0)).clamp(0.0, 1.0)
+        })
+        .collect();
+    let level = 0.55 + 0.15 * beat;
+    let leak = match guard {
+        MusicGuard::EchoCancel => 0.035,
+        MusicGuard::WakeWordOnly => 0.6,
+        MusicGuard::Headphones | MusicGuard::Off => 0.0,
+    };
+    MediaLevels { bands, level, heard: (level * leak + voice * 0.5).min(1.0) }
 }
 
 #[cfg(test)]

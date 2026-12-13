@@ -1,0 +1,177 @@
+//! Music layers against a real sound server (PipeWire or PulseAudio).
+//!
+//! Not run by default: it changes the default output while it runs. Run it
+//! on a test sound server with
+//! `cargo test -p hikari-daemon --test sound -- --ignored`.
+
+use hikari_core::ipc::{Reply, Request};
+use hikari_core::paths::Paths;
+use hikari_daemon::Options;
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+/// Plays the speakers' level for the whole run, says "Hikari" after 3 s and
+/// asks the time; logs requests and the microphone it was given.
+const FAKE_WORKER: &str = r#"#!/bin/sh
+log="$(dirname "$0")/requests.log"
+echo "mic=$HIKARI_MICROPHONE" >> "$log"
+echo '{"type":"ready","microphone":"fake","speaker":"fake","wake":true,"stt":"fake","tts":"fake"}'
+(
+  i=0
+  while [ $i -lt 120 ]; do
+    echo '{"type":"playback","level":0.6,"heard":0.04}'
+    if [ $i -eq 15 ]; then echo '{"type":"wake"}'; fi
+    if [ $i -eq 22 ]; then echo '{"type":"heard","text":"what time is it","answer":false}'; fi
+    i=$((i + 1))
+    sleep 0.2
+  done
+) &
+trap 'kill $! 2>/dev/null' EXIT
+while read -r line; do
+  echo "$line" >> "$log"
+  case "$line" in
+    *'"type":"speak"'*)
+      id=$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      echo "{\"type\":\"speaking\",\"id\":$id}"
+      sleep 0.5
+      echo "{\"type\":\"spoke\",\"id\":$id,\"interrupted\":false}" ;;
+    *'"type":"shutdown"'*) exit 0 ;;
+  esac
+done
+"#;
+
+fn pactl(args: &[&str]) -> String {
+    let out = Command::new("pactl").args(args).output().expect("pactl");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A plain 16-bit mono WAV of a quiet tone.
+fn tone(path: &Path, secs: u32) {
+    let rate = 48_000u32;
+    let n = rate * secs;
+    let mut b = Vec::with_capacity(44 + n as usize * 2);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + n * 2).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * 2).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(n * 2).to_le_bytes());
+    for i in 0..n {
+        let v = (i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 8000.0;
+        b.extend_from_slice(&(v as i16).to_le_bytes());
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+/// The test tone's volume, as a share of full.
+fn tone_volume() -> Option<f32> {
+    let v: Value = serde_json::from_str(&pactl(&["-f", "json", "list", "sink-inputs"])).ok()?;
+    let s = v.as_array()?.iter().find(|s| s["properties"]["application.name"] == "paplay")?;
+    let ch = s["volume"].as_object()?.values().next()?;
+    Some(ch["value"].as_f64()? as f32 / 65536.0)
+}
+
+#[tokio::test]
+#[ignore = "changes the default output; run on a test sound server with --ignored"]
+async fn echo_cancel_and_ducking_on_a_real_sound_server() {
+    use std::os::unix::fs::PermissionsExt;
+    let before = pactl(&["get-default-sink"]);
+    assert!(!before.is_empty(), "no sound server");
+
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("fake-voice");
+    std::fs::write(&worker, FAKE_WORKER).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = dir.path().display().to_string();
+    let runtime = dir.path().join("run").display().to_string();
+    let paths = Paths::from_env(|k| match k {
+        "HOME" => Some(home.clone()),
+        "XDG_RUNTIME_DIR" => Some(runtime.clone()),
+        _ => None,
+    });
+    std::fs::create_dir_all(paths.config_file().parent().unwrap()).unwrap();
+    std::fs::write(paths.config_file(), "[voice]\nenabled = true\necho_cancel = true\nduck_music = 0.2\n").unwrap();
+    let opts = Options {
+        paths: paths.clone(),
+        shell: false,
+        shell_program: None,
+        visible: Some(true),
+        detect: false,
+        network: false,
+        voice: true,
+        voice_program: Some(worker),
+        schedule: false,
+    };
+    let handle = tokio::spawn(hikari_daemon::run(opts, None));
+    let log = dir.path().join("requests.log");
+    let read_log = || std::fs::read_to_string(&log).unwrap_or_default();
+
+    // The echo canceller goes around the output, and the worker gets its microphone.
+    let mut ok = false;
+    for _ in 0..100 {
+        if pactl(&["get-default-sink"]) == "hikari_ec_sink" && read_log().contains("mic=hikari_ec_source") {
+            ok = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ok, "default sink {}; log:\n{}", pactl(&["get-default-sink"]), read_log());
+    let modules = pactl(&["list", "modules", "short"]);
+    assert!(modules.contains(&format!("sink_master={before}")), "{modules}");
+
+    // Some music, then "Hikari": it goes down while Hikari listens and answers, then back up.
+    let wav = dir.path().join("tone.wav");
+    tone(&wav, 30);
+    let mut player = Command::new("paplay").arg(&wav).spawn().expect("paplay");
+    // The sound server may remember a volume for it from an earlier run.
+    for _ in 0..50 {
+        if tone_volume().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let v: Value = serde_json::from_str(&pactl(&["-f", "json", "list", "sink-inputs"])).unwrap();
+    let index =
+        v.as_array().unwrap().iter().find(|s| s["properties"]["application.name"] == "paplay").unwrap()["index"]
+            .to_string();
+    pactl(&["set-sink-input-volume", &index, "100%"]);
+    let mut lowest = 1.0f32;
+    let mut last = None;
+    let mut answered = false;
+    for _ in 0..150 {
+        if let Some(v) = tone_volume() {
+            lowest = lowest.min(v);
+            last = Some(v);
+        }
+        if read_log().contains(r#""type":"speak""#) {
+            answered = true;
+        }
+        if answered && lowest < 0.3 && last.is_some_and(|v| v > 0.95) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(answered, "{}", read_log());
+    assert!(lowest < 0.3, "never turned down (lowest {lowest})");
+    assert!(last.is_some_and(|v| v > 0.95), "never turned back up ({last:?}); log:\n{}", read_log());
+
+    // The music line in the status.
+    let Ok(Reply::Status(s)) = hikari_core::ipc::request(&paths.socket(), &Request::Status).await else { panic!() };
+    assert!(s.music.contains("echo cancellation on"), "{}", s.music);
+
+    // Stopping puts the output back and takes the canceller away.
+    let _ = hikari_core::ipc::request(&paths.socket(), &Request::Shutdown).await;
+    tokio::time::timeout(Duration::from_secs(10), handle).await.unwrap().unwrap().unwrap();
+    let _ = player.kill();
+    let _ = player.wait();
+    assert_eq!(pactl(&["get-default-sink"]), before);
+    assert!(!pactl(&["list", "modules", "short"]).contains("hikari_ec_sink"));
+}

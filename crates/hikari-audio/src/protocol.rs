@@ -22,6 +22,12 @@ pub enum Request {
     Attend { on: bool },
     /// Play a short sound.
     Chime { sound: Sound },
+    /// Listen to what the speakers play (their monitor), or stop. `bands`
+    /// asks for loudness by frequency, for drawing; otherwise only the level.
+    Playback { on: bool, bands: bool },
+    /// Make the wake word stricter (lower) or more eager (higher), 0 to 1.
+    /// Set while music plays, so a lyric does not wake Hikari.
+    WakeSensitivity { value: f32 },
     /// Exit cleanly.
     Shutdown,
 }
@@ -55,8 +61,13 @@ pub enum Event {
     SpeechStarted,
     /// The request was recorded and is being transcribed.
     Thinking,
-    /// The words so far, while someone is still speaking.
-    Partial { text: String },
+    /// The words so far, while someone is still speaking. `open` when heard
+    /// while listening openly, without the wake word.
+    Partial {
+        text: String,
+        #[serde(default)]
+        open: bool,
+    },
     /// What was said. `answer` is true when this was heard in an answer window;
     /// `overheard` when it was heard while listening openly and did not start
     /// with the wake word, so it may not have been meant for Hikari.
@@ -77,6 +88,17 @@ pub enum Event {
     Speaking { id: u64 },
     /// Speaking `id` has finished; `interrupted` when cut short.
     Spoke { id: u64, interrupted: bool },
+    /// What the speakers are playing (after [`Request::Playback`]): their
+    /// level, 0 to 1; loudness by frequency band when asked for; how loud the
+    /// microphone is meanwhile; and whether part of it is Hikari's own voice.
+    Playback {
+        level: f32,
+        #[serde(default)]
+        bands: Vec<f32>,
+        heard: f32,
+        #[serde(default)]
+        own_voice: bool,
+    },
     /// A problem the user may need to know about; the worker carries on.
     Warning { message: String },
 }

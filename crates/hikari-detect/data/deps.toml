@@ -127,6 +127,15 @@ level = "recommended"
 check = { libs = ["libespeak-ng.so.1"] }
 packages = { apt = ["libespeak-ng1"], dnf = ["espeak-ng"], pacman = ["espeak-ng"], zypper = ["libespeak-ng1"], apk = ["espeak-ng"], xbps = ["espeak-ng"], emerge = ["app-accessibility/espeak-ng"], nix = ["espeak-ng"] }
 
+[[dep]]
+id = "pactl"
+name = "pactl"
+purpose = "Turning music down while Hikari listens, and echo cancellation (`hikari echo-cancel`)"
+level = "recommended"
+check = { bins = ["pactl"] }
+packages = { apt = ["pulseaudio-utils"], dnf = ["pulseaudio-utils"], pacman = ["libpulse"], zypper = ["pulseaudio-utils"], apk = ["pulseaudio-utils"], emerge = ["media-libs/libpulse"], nix = ["pulseaudio"] }
+notes = { other = "pactl comes with PulseAudio's client tools (often packaged as pulseaudio-utils or libpulse); it also talks to PipeWire." }
+
 # ------------------------------------------------------------------ desktop integration
 
 [[dep]]

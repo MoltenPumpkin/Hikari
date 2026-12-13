@@ -1,0 +1,496 @@
+//! Music on the speakers, kept out of what Hikari hears.
+//!
+//! - Knowing when music plays: media players say so over MPRIS, and while the
+//!   HUD is shown the speech worker also listens to the speakers' output, which
+//!   catches anything else.
+//! - While music plays on the speakers (not headphones) and there is no echo
+//!   cancellation, open listening stops and requests need "Hikari" again.
+//! - The wake word gets stricter while music plays.
+//! - When Hikari listens or answers, the music is turned down and then back up.
+//! - The now-playing panel and its levels go to the shell.
+
+use crate::sound_server::{self, EC_SINK};
+use crate::state::Daemon;
+use hikari_core::ipc::{Media, MediaLevels, MusicGuard, ToShell};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How loud (0 to 1, as from `engine::level`) the speakers must be to count as playing.
+const LOUD: f32 = 0.3;
+/// How long they must stay that loud.
+const SUSTAIN: Duration = Duration::from_millis(1500);
+/// How long music counts as playing after it goes quiet (pauses between songs).
+const HANGOVER: Duration = Duration::from_secs(4);
+/// How long after Hikari finishes before the music comes back up.
+const UNDUCK_AFTER: Duration = Duration::from_millis(1200);
+/// The longest the music stays down, whatever happens.
+const DUCK_AT_MOST: Duration = Duration::from_secs(60);
+
+/// Sound from the speakers, as heard through their monitor.
+#[derive(Debug, Default, Clone)]
+pub struct Loudness {
+    loud_since: Option<Instant>,
+    sustained: bool,
+    last_loud: Option<Instant>,
+}
+
+impl Loudness {
+    /// A level reading. Hikari's own voice doesn't count as music.
+    pub fn feed(&mut self, level: f32, own_voice: bool, now: Instant) {
+        if own_voice {
+            self.loud_since = None;
+            return;
+        }
+        if level >= LOUD {
+            let since = *self.loud_since.get_or_insert(now);
+            self.last_loud = Some(now);
+            if now.duration_since(since) >= SUSTAIN {
+                self.sustained = true;
+            }
+        } else {
+            self.loud_since = None;
+        }
+    }
+
+    pub fn playing(&self, now: Instant) -> bool {
+        self.sustained && self.last_loud.is_some_and(|t| now.duration_since(t) < HANGOVER)
+    }
+
+    /// Count it as still loud now (it was only turned down).
+    pub fn touch(&mut self, now: Instant) {
+        if self.sustained {
+            self.last_loud = Some(now);
+        }
+    }
+
+    /// Forget it (the monitor stopped being listened to).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// How to guard against music, given what is known.
+pub fn guard(music: bool, headphones: bool, echo_cancel: bool) -> MusicGuard {
+    match (music, headphones, echo_cancel) {
+        (false, ..) => MusicGuard::Off,
+        (true, true, _) => MusicGuard::Headphones,
+        (true, false, true) => MusicGuard::EchoCancel,
+        (true, false, false) => MusicGuard::WakeWordOnly,
+    }
+}
+
+/// What was turned down, to put back.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ducked {
+    /// Streams: index, volume before, volume set.
+    Volumes(Vec<(u32, Vec<u32>, Vec<u32>)>),
+    /// Players paused (by bus name), to resume.
+    Paused(Vec<String>),
+}
+
+/// A volume `share` of `v` (raw, 65536 is 100%).
+pub fn scaled(v: &[u32], share: f32) -> Vec<u32> {
+    v.iter().map(|x| (*x as f32 * share).round() as u32).collect()
+}
+
+/// Whether a stream's volume is still what Hikari set (the user didn't
+/// change it meanwhile), allowing for rounding.
+pub fn untouched(now: &[u32], set: &[u32]) -> bool {
+    now.len() == set.len() && now.iter().zip(set).all(|(a, b)| a.abs_diff(*b) <= 1311)
+}
+
+/// The music side of the daemon's state.
+#[derive(Debug, Default)]
+pub struct MusicState {
+    pub media: Option<Media>,
+    /// A player says it is playing.
+    pub players_playing: bool,
+    pub speakers: Loudness,
+    pub headphones: bool,
+    /// The echo canceller is loaded and Hikari listens through it.
+    pub echo_cancel: bool,
+    /// The cleaned microphone the echo canceller gives, while it is on.
+    pub ec_mic: Option<String>,
+    pub guard: MusicGuard,
+    pub ducked: Option<Ducked>,
+    pub duck_since: Option<Instant>,
+    /// Bumped on every duck, so a late "bring it back up" from an earlier
+    /// turn does nothing.
+    pub duck_gen: u64,
+    /// The wake-word sensitivity last sent to the worker.
+    pub wake_sent: Option<f32>,
+    /// The playback request last sent to the worker: (on, bands).
+    pub playback_sent: Option<(bool, bool)>,
+    /// The output Hikari last checked for headphones, and when.
+    pub checked_output: Option<Instant>,
+}
+
+impl MusicState {
+    pub fn music(&self, now: Instant) -> bool {
+        // Turned down by Hikari, it is still playing.
+        self.players_playing || self.speakers.playing(now) || self.ducked.is_some()
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+impl Daemon {
+    /// Music on the speakers stops open listening, unless echo cancellation
+    /// takes it out.
+    pub fn music_blocks_open_listening(&self) -> bool {
+        self.lock().music.guard == MusicGuard::WakeWordOnly
+    }
+
+    /// Music plays where the microphone can hear it.
+    pub fn music_on_speakers(&self) -> bool {
+        matches!(self.lock().music.guard, MusicGuard::WakeWordOnly | MusicGuard::EchoCancel)
+    }
+
+    /// Once a second: what the players are doing, and act on it.
+    pub async fn music_tick(self: &Arc<Self>) {
+        let enabled = self.lock().config.voice.enabled;
+        if !enabled {
+            self.unduck_now().await;
+            return;
+        }
+        let snapshot = self.talk.commands.media_snapshot().await;
+        let check_output = {
+            let inner = self.lock();
+            inner.music.checked_output.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+        };
+        let headphones = if check_output { Some(output_is_headphones().await) } else { None };
+        {
+            let mut inner = self.lock();
+            let m = &mut inner.music;
+            if let Some(h) = headphones {
+                m.checked_output = Some(Instant::now());
+                if let Some(h) = h {
+                    m.headphones = h;
+                }
+            }
+            m.players_playing = snapshot.as_ref().is_some_and(|(p, _)| p.status == "Playing");
+            let ducked = m.ducked.is_some();
+            let guard = m.guard;
+            let media = snapshot.and_then(|(p, d)| {
+                Some(Media {
+                    player: p.identity.clone(),
+                    title: d.title?,
+                    artist: d.artist,
+                    album: d.album,
+                    playing: p.status == "Playing",
+                    position_ms: d.position_us.map(|us| us / 1000),
+                    read_at_ms: now_ms(),
+                    length_ms: d.length_us.map(|us| us / 1000).filter(|ms| *ms > 0),
+                    guard,
+                    ducked,
+                })
+            });
+            self.set_media(&mut inner, media);
+        }
+        self.sync_music();
+    }
+
+    /// Send the now-playing panel if it changed (ignoring the steady march of
+    /// the position, which the UI moves on by itself).
+    fn set_media(&self, inner: &mut crate::state::Inner, media: Option<Media>) {
+        let same = match (&inner.music.media, &media) {
+            (Some(a), Some(b)) => {
+                let expected =
+                    a.position_ms.map(|p| p + if a.playing { b.read_at_ms.saturating_sub(a.read_at_ms) } else { 0 });
+                let drift = match (expected, b.position_ms) {
+                    (Some(e), Some(p)) => e.abs_diff(p) > 2500,
+                    (None, None) => false,
+                    _ => true,
+                };
+                Media { position_ms: None, read_at_ms: 0, ..a.clone() }
+                    == Media { position_ms: None, read_at_ms: 0, ..b.clone() }
+                    && !drift
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            inner.music.media = media.clone();
+            self.broadcast(ToShell::Media(media));
+        }
+    }
+
+    /// Work out the guard and tell the worker what follows from it: whether
+    /// to listen openly, how strict the wake word is, and whether to listen
+    /// to the speakers.
+    pub fn sync_music(self: &Arc<Self>) {
+        let now = Instant::now();
+        let (changed, wake, playback) = {
+            let mut inner = self.lock();
+            let visible = inner.visible;
+            let (normal, strict) = (inner.config.voice.wake_sensitivity, inner.config.voice.music_wake_sensitivity);
+            let m = &mut inner.music;
+            let music = m.music(now);
+            let new = guard(music, m.headphones, m.echo_cancel);
+            let changed = new != m.guard;
+            m.guard = new;
+            let want_wake =
+                if matches!(new, MusicGuard::WakeWordOnly | MusicGuard::EchoCancel) { strict } else { normal };
+            let wake = (m.wake_sent != Some(want_wake)).then(|| {
+                m.wake_sent = Some(want_wake);
+                want_wake
+            });
+            // Listen to the speakers while the HUD shows (to notice music any
+            // player doesn't report, and to draw it); bands only with music.
+            let want_playback = (visible, visible && music);
+            let playback = (m.playback_sent != Some(want_playback)).then(|| {
+                m.playback_sent = Some(want_playback);
+                want_playback
+            });
+            if !visible {
+                m.speakers.reset();
+            }
+            if changed && let Some(media) = m.media.as_mut() {
+                media.guard = new;
+                let media = media.clone();
+                self.broadcast(ToShell::Media(Some(media)));
+            }
+            (changed.then_some(new), wake, playback)
+        };
+        if let Some(value) = wake {
+            self.talk.voice.send(hikari_audio::Request::WakeSensitivity { value });
+        }
+        if let Some((on, bands)) = playback {
+            self.talk.voice.send(hikari_audio::Request::Playback { on, bands });
+        }
+        if let Some(g) = changed {
+            tracing::info!("music: {}", describe(g));
+            self.sync_attention();
+        }
+    }
+
+    /// The worker heard the speakers.
+    pub fn on_playback(self: &Arc<Self>, level: f32, bands: Vec<f32>, heard: f32, own_voice: bool) {
+        let was = {
+            let mut inner = self.lock();
+            let now = Instant::now();
+            let was = inner.music.music(now);
+            inner.music.speakers.feed(level, own_voice, now);
+            let is = inner.music.music(now);
+            if inner.visible && !bands.is_empty() {
+                self.broadcast(ToShell::MediaLevels(MediaLevels { bands, level, heard }));
+            }
+            (was, is)
+        };
+        if was.0 != was.1 {
+            self.sync_music();
+        }
+    }
+
+    /// Turn the music down while Hikari listens or answers.
+    pub fn duck(self: &Arc<Self>) {
+        let (share, r#gen) = {
+            let mut inner = self.lock();
+            if !matches!(inner.music.guard, MusicGuard::WakeWordOnly | MusicGuard::EchoCancel) {
+                return;
+            }
+            inner.music.duck_gen += 1;
+            if inner.music.ducked.is_some() {
+                return;
+            }
+            inner.music.duck_since = Some(Instant::now());
+            (inner.config.voice.duck_music, inner.music.duck_gen)
+        };
+        if share >= 0.99 {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let ducked = if share <= 0.01 { None } else { duck_streams(share).await };
+            let ducked = match ducked {
+                Some(d) => d,
+                // No mixer to turn down (or asked to pause): pause the players.
+                None => Ducked::Paused(me.talk.commands.pause_players().await),
+            };
+            tracing::debug!("music down: {ducked:?}");
+            {
+                let mut inner = me.lock();
+                inner.music.ducked = Some(ducked);
+                if let Some(m) = inner.music.media.as_mut() {
+                    m.ducked = true;
+                    let m = m.clone();
+                    me.broadcast(ToShell::Media(Some(m)));
+                }
+            }
+            // Never leave it down for long.
+            tokio::time::sleep(DUCK_AT_MOST).await;
+            if me.lock().music.duck_gen == r#gen {
+                me.unduck_now().await;
+            }
+        });
+    }
+
+    /// Bring the music back up shortly, unless Hikari is busy again by then.
+    pub fn unduck_soon(self: &Arc<Self>) {
+        let r#gen = {
+            let inner = self.lock();
+            if inner.music.ducked.is_none() && inner.music.duck_since.is_none() {
+                return;
+            }
+            inner.music.duck_gen
+        };
+        let me = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(UNDUCK_AFTER).await;
+            let busy = {
+                let inner = me.lock();
+                inner.music.duck_gen != r#gen
+                    || matches!(
+                        inner.voice.phase,
+                        hikari_core::ipc::VoicePhase::Thinking | hikari_core::ipc::VoicePhase::Speaking
+                    )
+            };
+            if busy {
+                tracing::debug!("music stays down: Hikari is busy again");
+            } else {
+                me.unduck_now().await;
+            }
+        });
+    }
+
+    /// Put the music back as it was.
+    pub async fn unduck_now(self: &Arc<Self>) {
+        let ducked = {
+            let mut inner = self.lock();
+            inner.music.duck_since = None;
+            inner.music.speakers.touch(Instant::now());
+            if let Some(m) = inner.music.media.as_mut().filter(|m| m.ducked) {
+                m.ducked = false;
+                let m = m.clone();
+                self.broadcast(ToShell::Media(Some(m)));
+            }
+            inner.music.ducked.take()
+        };
+        tracing::debug!("music back up: {ducked:?}");
+        match ducked {
+            Some(Ducked::Volumes(list)) => {
+                let now = sound_server::streams().await.unwrap_or_default();
+                for (index, before, set) in list {
+                    // Only if nobody changed it meanwhile.
+                    if now.iter().any(|s| s.index == index && untouched(&s.volume, &set))
+                        && let Err(e) = sound_server::set_volume(index, &before).await
+                    {
+                        tracing::debug!("couldn't turn stream {index} back up: {e}");
+                    }
+                }
+            }
+            Some(Ducked::Paused(names)) => self.talk.commands.resume_players(&names).await,
+            None => {}
+        }
+    }
+}
+
+/// Turn every playing stream down to `share`; `None` if there is nothing to
+/// turn down this way.
+async fn duck_streams(share: f32) -> Option<Ducked> {
+    let streams = match sound_server::streams().await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::debug!("can't list streams to turn down: {e}");
+            return None;
+        }
+    };
+    let mut done = Vec::new();
+    for s in streams.into_iter().filter(|s| !s.corked && !s.volume.is_empty()) {
+        let set = scaled(&s.volume, share);
+        match sound_server::set_volume(s.index, &set).await {
+            Ok(()) => done.push((s.index, s.volume, set)),
+            Err(e) => tracing::debug!("couldn't turn down {}: {e}", s.app),
+        }
+    }
+    (!done.is_empty()).then_some(Ducked::Volumes(done))
+}
+
+/// Whether the output in use is headphones; `None` when it can't be told.
+async fn output_is_headphones() -> Option<bool> {
+    let default = sound_server::default_sink().await.ok()?;
+    let name = if default == EC_SINK {
+        sound_server::echo_cancel().await.ok().flatten().map(|e| e.sink_master).unwrap_or(default)
+    } else {
+        default
+    };
+    let sinks = sound_server::sinks().await.ok()?;
+    sinks.iter().find(|s| s.name == name).map(|s| s.headphones)
+}
+
+pub fn describe(g: MusicGuard) -> &'static str {
+    match g {
+        MusicGuard::Off => "nothing playing on the speakers",
+        MusicGuard::Headphones => "playing on headphones",
+        MusicGuard::EchoCancel => "playing on the speakers; echo cancellation removes it",
+        MusicGuard::WakeWordOnly => "playing on the speakers; say \"Hikari\" first",
+    }
+}
+
+/// One line for `hikari status`.
+pub fn status(m: &MusicState, echo_wanted: bool) -> String {
+    let playing = match &m.media {
+        Some(media) if media.playing && !media.title.is_empty() => {
+            let by = media.artist.as_ref().map(|a| format!(" by {a}")).unwrap_or_default();
+            format!("\"{}\"{by}, {}", media.title, describe(m.guard))
+        }
+        _ => describe(m.guard).to_string(),
+    };
+    let echo = match (echo_wanted, m.echo_cancel) {
+        (_, true) => "echo cancellation on",
+        (true, false) => "echo cancellation wanted but not running",
+        (false, false) => "echo cancellation off",
+    };
+    format!("{playing}; {echo}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn music_must_last_to_count_and_lingers_between_songs() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut l = Loudness::default();
+        // A short loud sound (a notification) is not music.
+        l.feed(0.6, false, at(0));
+        l.feed(0.6, false, at(500));
+        l.feed(0.0, false, at(700));
+        assert!(!l.playing(at(800)));
+        // Loud for two seconds is.
+        for ms in (1000..=3000).step_by(250) {
+            l.feed(0.5, false, at(ms));
+        }
+        assert!(l.playing(at(3000)));
+        // A gap between songs keeps it on; a long silence ends it.
+        l.feed(0.0, false, at(4000));
+        assert!(l.playing(at(5000)));
+        assert!(!l.playing(at(8000)));
+        // Hikari's own voice never counts.
+        let mut l = Loudness::default();
+        for ms in (0..=3000).step_by(250) {
+            l.feed(0.9, true, at(ms));
+        }
+        assert!(!l.playing(at(3000)));
+    }
+
+    #[test]
+    fn guards() {
+        assert_eq!(guard(false, false, false), MusicGuard::Off);
+        assert_eq!(guard(true, true, true), MusicGuard::Headphones);
+        assert_eq!(guard(true, false, true), MusicGuard::EchoCancel);
+        assert_eq!(guard(true, false, false), MusicGuard::WakeWordOnly);
+    }
+
+    #[test]
+    fn volumes() {
+        assert_eq!(scaled(&[65536, 32768], 0.2), vec![13107, 6554]);
+        assert!(untouched(&[13107, 6554], &[13107, 6554]));
+        assert!(untouched(&[13300, 6554], &[13107, 6554]));
+        assert!(!untouched(&[40000, 6554], &[13107, 6554]));
+        assert!(!untouched(&[13107], &[13107, 6554]));
+    }
+}

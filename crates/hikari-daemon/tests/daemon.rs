@@ -102,6 +102,7 @@ async fn cli_and_shell_round_trip() {
     assert_eq!(next(&mut shell).await, ToShell::Caption(None));
     assert_eq!(next(&mut shell).await, ToShell::Transcript(Vec::new()));
     assert_eq!(next(&mut shell).await, ToShell::Live(None));
+    assert_eq!(next(&mut shell).await, ToShell::Media(None));
     assert_eq!(next(&mut shell).await, ToShell::Visible(true));
 
     // Without --no-shell the status would report the UI process; here it is off.
@@ -336,7 +337,9 @@ async fn spoken_question_opens_an_answer_window() {
     let attend: Vec<&str> = text.lines().filter(|l| l.contains(r#""type":"attend""#)).collect();
     assert!(attend.first().is_some_and(|l| l.contains(r#""on":false"#)), "{text}");
     assert!(attend.iter().any(|l| l.contains(r#""on":true"#)), "{text}");
-    let lines: Vec<&str> = text.lines().filter(|l| !l.contains(r#""type":"attend""#)).collect();
+    // Music settings (wake sensitivity, speaker capture) aren't part of this.
+    let quiet = [r#""type":"attend""#, r#""type":"wake_sensitivity""#, r#""type":"playback""#];
+    let lines: Vec<&str> = text.lines().filter(|l| !quiet.iter().any(|q| l.contains(q))).collect();
     assert!(lines.len() >= 3, "{text}");
     assert!(lines[0].contains(r#""type":"speak""#) && lines[0].contains("Shut down the computer now?"), "{text}");
     assert!(lines[1].contains(r#""type":"listen""#) && lines[1].contains("6.0"), "{text}");

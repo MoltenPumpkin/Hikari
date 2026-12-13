@@ -5,8 +5,8 @@ use clap::Parser;
 use hikari_core::config::Config;
 use hikari_core::dashboard::Dashboards;
 use hikari_core::ipc::{
-    Caption, CaptionKind, ClockFacts, IdentifyCard, Screen, SessionFacts, ShellSetup, Speaker, Surface, Toast,
-    VoicePhase, VoiceState,
+    Caption, CaptionKind, ClockFacts, IdentifyCard, MusicGuard, Screen, SessionFacts, ShellSetup, Speaker, Surface,
+    Toast, VoicePhase, VoiceState,
 };
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
@@ -47,6 +47,10 @@ struct Args {
     /// Preview: show an identify card or a toast instead.
     #[arg(long, requires = "preview", value_parser = ["identify", "toast"])]
     overlay: Option<String>,
+    /// Preview: a sample song in the now-playing panel, kept out by
+    /// echo-cancel, wake-word, headphones or off.
+    #[arg(long, requires = "preview", value_parser = ["echo-cancel", "wake-word", "headphones", "off"])]
+    music: Option<String>,
     /// Preview: save a PNG of the window, then exit.
     #[arg(long, requires = "preview", value_name = "FILE")]
     screenshot: Option<PathBuf>,
@@ -163,6 +167,14 @@ fn main() -> anyhow::Result<()> {
                 screenshot: args.screenshot.map(|p| (p, args.after)),
                 transcript: if args.conversation { hikari_core::demo::sample_transcript() } else { Vec::new() },
                 live: args.conversation.then(hikari_core::demo::sample_live),
+                media: args.music.as_deref().map(|g| {
+                    hikari_core::demo::sample_media(match g {
+                        "echo-cancel" => MusicGuard::EchoCancel,
+                        "wake-word" => MusicGuard::WakeWordOnly,
+                        "headphones" => MusicGuard::Headphones,
+                        _ => MusicGuard::Off,
+                    })
+                }),
             }),
         }
     } else {

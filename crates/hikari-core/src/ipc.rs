@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -345,6 +345,9 @@ pub struct Status {
     pub voice: VoiceState,
     /// The speech worker: running, off, or why not.
     pub voice_engine: String,
+    /// What's playing and how Hikari keeps from hearing it.
+    #[serde(default)]
+    pub music: String,
     /// Commands loaded, built in and from `~/.config/hikari/commands`.
     pub commands: usize,
     /// Config and theme problems.
@@ -386,8 +389,58 @@ pub enum ToShell {
     Identify(Vec<IdentifyCard>),
     /// A short notice in the corner of a monitor.
     Toast(Toast),
+    /// What's playing, for the now-playing panel; `None` when nothing is.
+    Media(Option<Media>),
+    /// What the speakers are playing right now, about 15 times a second
+    /// while the HUD is shown and music plays.
+    MediaLevels(MediaLevels),
     /// Exit cleanly (the daemon is stopping).
     Quit,
+}
+
+/// How Hikari keeps music out of what it hears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MusicGuard {
+    /// Nothing is playing through the speakers.
+    #[default]
+    Off,
+    /// Playing on headphones: nothing reaches the microphone.
+    Headphones,
+    /// Echo cancellation removes the music from what Hikari hears.
+    EchoCancel,
+    /// Playing on the speakers: only requests that start with "Hikari" count.
+    WakeWordOnly,
+}
+
+/// The song or video playing (or paused) in a media player.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Media {
+    /// The player's name: "Spotify", "Firefox".
+    pub player: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub playing: bool,
+    /// Where it was, and when that was read (ms since the Unix epoch), so the
+    /// UI can move the progress bar on by itself.
+    pub position_ms: Option<u64>,
+    pub read_at_ms: u64,
+    pub length_ms: Option<u64>,
+    pub guard: MusicGuard,
+    /// Turned down while Hikari listens or speaks.
+    pub ducked: bool,
+}
+
+/// What the speakers are playing and how much of it Hikari hears.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MediaLevels {
+    /// Loudness by frequency band, low to high, each 0 to 1.
+    pub bands: Vec<f32>,
+    /// The speakers' level, 0 to 1.
+    pub level: f32,
+    /// The microphone's level as Hikari hears it (after echo cancellation,
+    /// when on), 0 to 1.
+    pub heard: f32,
 }
 
 /// Shell → daemon.

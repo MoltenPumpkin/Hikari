@@ -482,6 +482,17 @@ impl Conversation {
         talk.after_speech = None;
     }
 
+    /// Whether `text` clearly asks for a command (every part high confidence).
+    fn clearly_a_command(&self, daemon: &Daemon, text: &str) -> bool {
+        self.commands.set_context(Self::context(daemon));
+        let lexicon = self.commands.lexicon();
+        let router = self.router();
+        let words = tokens(text);
+        let words = strip_wake(&words).join(" ");
+        let routing = router.route(&words, &lexicon);
+        !routing.parts.is_empty() && routing.parts.iter().all(|p| p.level(&router.thresholds) == Level::High)
+    }
+
     /// Speech ended: the words move to the transcript, but the suggestions
     /// stay on screen for a while, so there is time to read them.
     fn linger_live(&self, daemon: &Arc<Daemon>) {
@@ -522,6 +533,9 @@ impl Conversation {
     /// Show and speak an answer.
     pub fn deliver(self: &Arc<Self>, daemon: &Arc<Daemon>, answer: &Answer, source: Source) {
         let then = self.talk().then_play.take();
+        if answer.say.is_empty() || !source.speaks() {
+            daemon.unduck_soon();
+        }
         if answer.say.is_empty() {
             daemon.set_voice(daemon.rest_voice());
             if let Some(song) = then {
@@ -604,11 +618,14 @@ impl Conversation {
                 );
                 tracing::info!("voice {s}");
                 self.voice.set_status(s);
+                daemon.sync_music();
                 daemon.sync_attention();
             }
+            Event::Playback { level, bands, heard, own_voice } => daemon.on_playback(level, bands, heard, own_voice),
             Event::Wake => {
                 // Reacting to an alarm with "Hikari…" silences it.
                 self.ringing.store(false, Ordering::SeqCst);
+                daemon.duck();
                 daemon.set_visible(true);
                 daemon.set_caption(None);
                 daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() });
@@ -623,7 +640,10 @@ impl Conversation {
                 daemon.set_caption(None);
                 daemon.set_voice(daemon.rest_voice());
             }
-            Event::Listening => daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() }),
+            Event::Listening => {
+                daemon.duck();
+                daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() })
+            }
             Event::SpeechStarted => {}
             Event::Level { level } => {
                 if matches!(phase, VoicePhase::Listening | VoicePhase::Speaking) {
@@ -631,7 +651,9 @@ impl Conversation {
                 }
             }
             Event::Thinking => daemon.set_voice(VoiceState { phase: VoicePhase::Thinking, ..Default::default() }),
-            Event::Partial { text } => {
+            // Lyrics heard while listening openly: not shown.
+            Event::Partial { open: true, .. } if daemon.music_on_speakers() => {}
+            Event::Partial { text, .. } => {
                 let mut suggestions = self.suggest(&text);
                 // A half-heard word can match nothing for a moment: keep the
                 // last suggestions rather than flicker them away.
@@ -640,6 +662,14 @@ impl Conversation {
                 }
                 self.live_gen.fetch_add(1, Ordering::SeqCst);
                 daemon.set_live(Some(Live { text, suggestions }));
+            }
+            Event::Heard { text, overheard: true, .. }
+                if daemon.music_on_speakers() && !self.clearly_a_command(daemon, &text) =>
+            {
+                // Most likely the music: leave it out of the transcript.
+                tracing::debug!("ignored while music plays: {text}");
+                self.linger_live(daemon);
+                daemon.set_voice(daemon.rest_voice());
             }
             Event::Heard { text, answer: _, overheard } => {
                 tracing::info!("heard: {text}");
@@ -655,6 +685,7 @@ impl Conversation {
                 self.deliver(daemon, &answer, source);
             }
             Event::NothingHeard { answer } => {
+                daemon.unduck_soon();
                 if answer {
                     // The window for a spoken yes or no closed: leave it undone.
                     // A typed question stays open for a typed answer.
@@ -670,6 +701,7 @@ impl Conversation {
                 }
             }
             Event::Speaking { .. } => {
+                daemon.duck();
                 daemon.set_voice(VoiceState { phase: VoicePhase::Speaking, ..Default::default() })
             }
             Event::Spoke { id, interrupted } => {
@@ -698,6 +730,8 @@ impl Conversation {
                 if ask {
                     let seconds = daemon.lock().config.voice.answer_window_s;
                     self.voice.send(hikari_audio::Request::Listen { seconds });
+                } else {
+                    daemon.unduck_soon();
                 }
             }
             Event::Warning { message } => {

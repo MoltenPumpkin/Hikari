@@ -4,6 +4,7 @@
 //!   rulers, letter-spaced labels).
 //! * [`orb`]: the voice orb.
 //! * [`meter`]: the voice level bars under the orb.
+//! * [`media`]: the now-playing panel and its cancellation scope.
 //! * [`core_hud`]: the Core HUD layout.
 //! * [`dashboard`]: grid dashboards of widgets.
 //! * [`overlay`]: identify cards and toasts.
@@ -19,6 +20,7 @@ pub mod dashboard;
 pub mod fonts;
 pub mod hud;
 pub mod link;
+pub mod media;
 pub mod meter;
 pub mod orb;
 pub mod overlay;

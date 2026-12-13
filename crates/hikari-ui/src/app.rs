@@ -6,6 +6,7 @@ use crate::clock::{self, ClockText};
 use crate::core_hud::{CoreHud, Link, Model};
 use crate::dashboard::{GridModel, GridView};
 use crate::link::{self, Outbox};
+use crate::media::MediaState;
 use crate::meter::Meter;
 use crate::overlay::{self, IdentifyView, ToastView};
 use crate::surface;
@@ -47,6 +48,8 @@ pub struct Preview {
     pub live: Option<Live>,
     /// Show an identify card or a toast instead of the dashboard.
     pub overlay: Option<PreviewOverlay>,
+    /// A sample song, with made-up levels.
+    pub media: Option<hikari_core::ipc::Media>,
 }
 
 #[derive(Debug, Clone)]
@@ -137,6 +140,8 @@ pub struct App {
     transcript: Vec<TranscriptLine>,
     /// What is being said right now, with suggestions.
     live: Option<Live>,
+    /// The now-playing panel.
+    media: MediaState,
     link: Link,
     outbox: Option<Outbox>,
     zone: TimeZone,
@@ -164,6 +169,7 @@ impl App {
             meter: Meter::default(),
             transcript: opts.preview.as_ref().map(|p| p.transcript.clone()).unwrap_or_default(),
             live: opts.preview.as_ref().and_then(|p| p.live.clone()),
+            media: MediaState::default(),
             outbox: None,
             clock: ClockText::default(),
             zone,
@@ -173,6 +179,7 @@ impl App {
             opts,
         };
         app.refresh_clock();
+        app.media.set_media(app.opts.preview.as_ref().and_then(|p| p.media.clone()));
         let task = match app.opts.preview.as_ref().and_then(|p| p.overlay.clone()) {
             Some(PreviewOverlay::Identify(card)) => app.open_overlay(Kind::Identify(card), None),
             Some(PreviewOverlay::Toast(t)) => app.open_overlay(Kind::Toast(t), None),
@@ -200,6 +207,11 @@ impl App {
                 self.voice = v;
                 self.caption = c;
             }
+        }
+        if let Some(m) = &p.media {
+            let heard_voice = if self.voice.phase == VoicePhase::Listening { self.voice.level } else { 0.0 };
+            let levels = hikari_core::demo::sample_media_levels(t, m.guard, heard_voice);
+            self.media.set_levels(&levels, Instant::now());
         }
     }
 
@@ -591,6 +603,14 @@ impl App {
                 let screen = t.screen.clone().or_else(|| self.voice_screen());
                 self.open_overlay(Kind::Toast(t), screen)
             }
+            ToShell::Media(m) => {
+                self.media.set_media(m);
+                Task::none()
+            }
+            ToShell::MediaLevels(l) => {
+                self.media.set_levels(&l, Instant::now());
+                Task::none()
+            }
             ToShell::Quit => iced::exit(),
         }
     }
@@ -603,6 +623,7 @@ impl App {
         // The bars show the microphone only: while Hikari speaks they rest.
         let heard = if self.voice.phase == VoicePhase::Listening { self.voice.level } else { 0.0 };
         self.meter.update(heard, dt);
+        self.media.update(dt, Instant::now());
         let settled = self.motion.settled(&self.voice);
         let now = Instant::now();
         let theme_id = self.setup.as_ref().map(|s| s.theme.id.clone()).unwrap_or_default();
@@ -677,6 +698,9 @@ impl App {
             || demo_loop;
         let fps = if busy {
             ui.active_fps
+        } else if self.media.active() && self.want_visible {
+            // Only the music scope moves: it reads fine at 30.
+            ui.active_fps.min(30)
         } else if overlays {
             // Only waiting for a card or toast to expire.
             4
@@ -724,10 +748,17 @@ impl App {
                 let background = self.glass(theme, w.reveal);
                 // Elsewhere than the voice, the orb rests and the words stay away.
                 let voiced = s.voice || self.opts.preview.is_some();
-                let (motion, voice, caption, bars, live) = if voiced {
-                    (&self.motion, &self.voice, self.caption.as_ref(), self.meter.bars(), self.live.as_ref())
+                let (motion, voice, caption, bars, live, media) = if voiced {
+                    (
+                        &self.motion,
+                        &self.voice,
+                        self.caption.as_ref(),
+                        self.meter.bars(),
+                        self.live.as_ref(),
+                        Some(&self.media),
+                    )
                 } else {
-                    (&self.rest_motion, &self.idle_voice, None, &[][..], None)
+                    (&self.rest_motion, &self.idle_voice, None, &[][..], None, None)
                 };
                 if s.dashboard.layout == Layout::Core {
                     let model = Model {
@@ -746,6 +777,7 @@ impl App {
                         time: self.started.elapsed().as_secs_f32(),
                         link: self.link,
                         orb_still: w.reveal >= 1.0 && motion.settled(voice),
+                        media,
                     };
                     fill(CoreHud { model, still: &w.still, orb_base: &w.orb_base })
                 } else {

@@ -19,6 +19,9 @@ pub fn ordered(screens: &[Screen]) -> Vec<&Screen> {
 /// (`left`, `right`, `middle`, `top`, `bottom`), `laptop`, `external`,
 /// `primary`, and a name given in monitors.toml.
 pub fn aliases(screens: &[Screen], names: &BTreeMap<String, String>) -> Vec<(Screen, u32, Vec<String>)> {
+    if screens.is_empty() {
+        return Vec::new();
+    }
     let order = ordered(screens);
     let centre = |s: &Screen| (s.x as i64 * 2 + s.width_px as i64, s.y as i64 * 2 + s.height_px as i64);
     let (min_x, max_x) = order.iter().map(|s| centre(s).0).fold((i64::MAX, i64::MIN), |(a, b), x| (a.min(x), b.max(x)));
@@ -373,6 +376,12 @@ mod tests {
 
     fn names() -> BTreeMap<String, String> {
         BTreeMap::from([("GBT-1".to_string(), "Big".to_string())])
+    }
+
+    #[test]
+    fn no_monitors_no_names() {
+        assert!(aliases(&[], &names()).is_empty());
+        assert!(resolve(&[], &names(), "left").is_none());
     }
 
     #[test]

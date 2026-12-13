@@ -31,6 +31,13 @@ fn main() -> ExitCode {
         eprintln!("hikari-voice: {w}");
     }
     let mut cfg = loaded.config.voice;
+    // The daemon points the worker at another microphone, such as the
+    // echo-cancelled one, without changing the settings file.
+    if let Ok(mic) = std::env::var("HIKARI_MICROPHONE")
+        && !mic.trim().is_empty()
+    {
+        cfg.microphone = mic;
+    }
     let dir = VoiceDir::new(&paths.data);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();

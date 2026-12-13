@@ -8,6 +8,7 @@ use crate::sherpa::{Kws, Sherpa, Stt, Tts, Vad};
 use crate::speaker::Voice;
 use hikari_core::config::VoiceConfig;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,11 @@ const CHUNK: usize = 512;
 
 enum Input {
     Audio(Vec<f32>),
+    /// From the speakers' monitor: their level and, when asked, bands.
+    Playback {
+        level: f32,
+        bands: Vec<f32>,
+    },
     Request(Request),
     Closed,
 }
@@ -189,7 +195,91 @@ pub fn run(cfg: VoiceConfig, dir: VoiceDir) {
     };
     let mut ears = loaded.vad.take().map(|vad| Ears::new(loaded.wake.take(), vad, settings));
     let mut stt = loaded.stt.take().map(|(_, l)| l);
-    main_loop(in_rx, &ev_tx, ears.as_mut(), stt.as_mut(), voice.as_ref());
+    // A new spotter with another sensitivity, for while music plays.
+    let (sherpa, kws) = (loaded.sherpa.clone(), dir.kws());
+    let make_wake = move |sensitivity: f32| -> Result<Box<dyn WakeWord>, String> {
+        let (Some(sherpa), Some(files)) = (sherpa.as_ref(), kws.as_ref()) else {
+            return Err("no wake-word model".into());
+        };
+        Ok(Box::new(Kws::new(sherpa.clone(), files, KEYWORDS, sensitivity, 1)?))
+    };
+    let playback = Arc::new(AtomicU8::new(PLAYBACK_OFF));
+    if let Ok(b) = &backend {
+        spawn_playback(b.clone(), playback.clone(), in_tx.clone(), ev_tx.clone());
+    }
+    let parts = Parts { events: &ev_tx, voice: voice.as_ref(), make_wake: &make_wake, playback: &playback };
+    main_loop(in_rx, parts, ears.as_mut(), stt.as_mut());
+}
+
+const PLAYBACK_OFF: u8 = 0;
+const PLAYBACK_LEVEL: u8 = 1;
+const PLAYBACK_BANDS: u8 = 2;
+
+/// The pieces of the worker the main loop uses besides the models.
+struct Parts<'a> {
+    events: &'a Sender<Event>,
+    voice: Option<&'a Voice>,
+    make_wake: &'a dyn Fn(f32) -> Result<Box<dyn WakeWord>, String>,
+    playback: &'a AtomicU8,
+}
+
+/// Listen to what the speakers play, while asked to. The stream is closed
+/// when not needed, so the output can go to sleep.
+fn spawn_playback(backend: Backend, mode: Arc<AtomicU8>, tx: Sender<Input>, events: Sender<Event>) {
+    std::thread::Builder::new()
+        .name("playback".into())
+        .spawn(move || {
+            if !matches!(backend, Backend::Pulse(_)) {
+                // ALSA has no monitor of the output to listen to.
+                return;
+            }
+            let mut warned = false;
+            loop {
+                if mode.load(Ordering::Relaxed) == PLAYBACK_OFF {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+                let mut monitor = match backend.capture("@DEFAULT_MONITOR@") {
+                    Ok(m) => m,
+                    Err(e) => {
+                        if !warned {
+                            let _ = events
+                                .send(Event::Warning { message: format!("Can't listen to the speakers' output: {e}") });
+                            warned = true;
+                        }
+                        std::thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                };
+                let mut window: Vec<f32> = Vec::with_capacity(crate::spectrum::WINDOW * 2);
+                let mut chunks = 0u32;
+                loop {
+                    let m = mode.load(Ordering::Relaxed);
+                    if m == PLAYBACK_OFF {
+                        break;
+                    }
+                    let mut buf = vec![0.0; CHUNK];
+                    if monitor.read(&mut buf).is_err() {
+                        std::thread::sleep(Duration::from_millis(500));
+                        break;
+                    }
+                    window.extend_from_slice(&buf);
+                    let excess = window.len().saturating_sub(crate::spectrum::WINDOW);
+                    window.drain(..excess);
+                    chunks += 1;
+                    // Bands about 15 times a second; the level alone 4 times.
+                    let every = if m == PLAYBACK_BANDS { 2 } else { 8 };
+                    if chunks.is_multiple_of(every) {
+                        let level = crate::engine::level(&window);
+                        let bands = if m == PLAYBACK_BANDS { crate::spectrum::bands(&window) } else { Vec::new() };
+                        if tx.send(Input::Playback { level, bands }).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        })
+        .expect("spawn playback thread");
 }
 
 fn spawn_capture(backend: Backend, device: String, tx: Sender<Input>, events: Sender<Event>) {
@@ -239,12 +329,14 @@ const PARTIAL_EVERY: usize = MIC_RATE as usize / 2;
 
 fn main_loop(
     rx: Receiver<Input>,
-    events: &Sender<Event>,
+    parts: Parts<'_>,
     mut ears: Option<&mut Ears>,
     mut stt: Option<&mut Lazy<Box<dyn Recognizer>>>,
-    voice: Option<&Voice>,
 ) {
+    let Parts { events, voice, make_wake, playback } = parts;
     let mut stt_warned = false;
+    // The microphone's level, smoothed, to show how much of the music it hears.
+    let mut heard = 0.0f32;
     let mut last_tick = Instant::now();
     loop {
         let input = rx.recv_timeout(Duration::from_secs(1));
@@ -286,6 +378,29 @@ fn main_loop(
                     v.chime(sound);
                 }
             }
+            Input::Request(Request::Playback { on, bands }) => {
+                let mode = match (on, bands) {
+                    (false, _) => PLAYBACK_OFF,
+                    (true, false) => PLAYBACK_LEVEL,
+                    (true, true) => PLAYBACK_BANDS,
+                };
+                playback.store(mode, Ordering::Relaxed);
+            }
+            Input::Request(Request::WakeSensitivity { value }) => {
+                if let Some(e) = ears.as_deref_mut().filter(|e| e.has_wake_word()) {
+                    match make_wake(value.clamp(0.0, 1.0)) {
+                        Ok(w) => {
+                            e.set_wake(Some(w));
+                            eprintln!("hikari-voice: wake word sensitivity now {value:.2}");
+                        }
+                        Err(err) => eprintln!("hikari-voice: couldn't change the wake word: {err}"),
+                    }
+                }
+            }
+            Input::Playback { level, bands } => {
+                let own_voice = voice.is_some_and(|v| v.is_speaking());
+                let _ = events.send(Event::Playback { level, bands, heard, own_voice });
+            }
             Input::Request(Request::Listen { seconds }) => match ears.as_deref_mut() {
                 Some(e) => {
                     e.listen(Duration::from_secs_f32(seconds.clamp(1.0, 60.0)), true);
@@ -321,6 +436,9 @@ fn main_loop(
                 }
             }
             Input::Audio(chunk) => {
+                // Rises fast, falls over about a third of a second.
+                let now = crate::engine::level(&chunk);
+                heard = if now > heard { now } else { heard * 0.9 + now * 0.1 };
                 let Some(e) = ears.as_deref_mut() else { continue };
                 e.mute_wake = voice.is_some_and(|v| v.says_own_name());
                 e.paused = voice.is_some_and(|v| v.is_speaking());
@@ -335,7 +453,7 @@ fn main_loop(
                     && let Ok(text) = transcribe(Some(s), &audio)
                     && !text.trim().is_empty()
                 {
-                    let _ = events.send(Event::Partial { text });
+                    let _ = events.send(Event::Partial { text, open: e.is_open() });
                 }
                 for heard in heard_all {
                     match heard {

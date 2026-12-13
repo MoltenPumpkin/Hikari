@@ -227,6 +227,16 @@ impl Ears {
         self.wake.is_some()
     }
 
+    /// Replace the wake-word spotter (to change how strict it is).
+    pub fn set_wake(&mut self, wake: Option<Box<dyn WakeWord>>) {
+        self.wake = wake;
+    }
+
+    /// Recording while listening openly, without the wake word.
+    pub fn is_open(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.kind == Kind::Open)
+    }
+
     /// Recording a wake request or an answer (not just listening openly).
     pub fn is_listening(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.kind != Kind::Open)

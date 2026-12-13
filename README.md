@@ -120,7 +120,8 @@ turns violet whenever Claude is the one thinking or speaking.
 
 `hikari-shell --preview` opens the HUD in a normal window without the service,
 looping the demo. Add `--theme phosphor`, `--state thinking --claude`,
-`--conversation` for a sample transcript, `--dashboard sidebar --size 380x1080`
+`--conversation` for a sample transcript, `--music echo-cancel` for the
+now-playing panel, `--dashboard sidebar --size 380x1080`
 for another dashboard, `--overlay identify` or `--overlay toast` for the
 notices, or `--screenshot hud.png` to save an image.
 
@@ -156,6 +157,7 @@ nothing you say leaves it.
 | `hikari hush` | Stop talking and silence alarms |
 | `hikari commands` | Every command with example phrases (`hikari commands timer` to filter) |
 | `hikari mics` | List microphones, for `voice.microphone` |
+| `hikari echo-cancel on` | Take music on the speakers out of what Hikari hears (see [Music](#music)) |
 | `hikari spotify login` | Connect Spotify once, so "play …" plays anything (`hikari spotify` shows the account and devices) |
 | `hikari voice` | Load every speech model and report how long each takes (`--mic` for a live microphone test showing the level, the wake word and what was heard; `--transcribe file.wav`; `--speak "text"`) |
 
@@ -223,6 +225,19 @@ wherever Spotify is already playing, else on this computer (Hikari opens the
 Spotify app if needed), else on your phone or speaker. Pause, next, previous
 and "what's playing" work with any player without signing in. See
 [docs/spotify.md](docs/spotify.md).
+
+### Music
+
+Hikari knows when music is playing, from media players and, while the HUD is
+shown, from the speakers themselves, and keeps it from being taken for you:
+on the speakers, requests need "Hikari" again, the wake word gets stricter,
+overheard lyrics are dropped, and the music turns down to 20% while Hikari
+listens and answers. On headphones none of that is needed.
+
+`hikari echo-cancel on` goes further: the sound server's echo canceller takes
+what the speakers play out of the microphone, so you can talk over music
+without the wake word. The HUD shows what's playing, with a scope of the music
+being cancelled out. See [docs/music.md](docs/music.md).
 
 ## What Hikari detects
 
