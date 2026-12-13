@@ -5,6 +5,9 @@
 //! * [`orb`]: the voice orb.
 //! * [`meter`]: the voice level bars under the orb.
 //! * [`core_hud`]: the Core HUD layout.
+//! * [`dashboard`]: grid dashboards of widgets.
+//! * [`overlay`]: identify cards and toasts.
+//! * [`surface`]: where each window goes.
 //! * [`app`]: the `hikari-shell` process: window management, animation and
 //!   the link to the daemon.
 
@@ -12,9 +15,12 @@ pub mod anim;
 pub mod app;
 pub mod clock;
 pub mod core_hud;
+pub mod dashboard;
 pub mod fonts;
 pub mod hud;
 pub mod link;
 pub mod meter;
 pub mod orb;
+pub mod overlay;
 pub mod screenshot;
+pub mod surface;

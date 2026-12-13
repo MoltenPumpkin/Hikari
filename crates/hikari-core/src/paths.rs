@@ -69,6 +69,16 @@ impl Paths {
         self.config.join("hikari.toml")
     }
 
+    /// The directory of user dashboards.
+    pub fn dashboards(&self) -> PathBuf {
+        self.config.join("dashboards")
+    }
+
+    /// Monitor names and profiles.
+    pub fn monitors_file(&self) -> PathBuf {
+        self.config.join("monitors.toml")
+    }
+
     /// The directory of user themes.
     pub fn themes(&self) -> PathBuf {
         self.config.join("themes")

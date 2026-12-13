@@ -91,7 +91,10 @@ async fn cli_and_shell_round_trip() {
     // A UI connecting gets the full state first.
     let mut shell = ipc::connect(&paths.socket(), Role::Shell).await.unwrap();
     let ToShell::Setup(setup) = next(&mut shell).await else { panic!("expected setup first") };
-    assert_eq!(setup.screen.as_ref().unwrap().connector, "DP-1");
+    let voice = |setup: &ipc::ShellSetup| setup.surfaces.iter().find(|s| s.voice).unwrap().screen.connector.clone();
+    assert_eq!(setup.surfaces.len(), 1);
+    assert_eq!(setup.surfaces[0].dashboard.id, "main-hud");
+    assert_eq!(voice(&setup), "DP-1");
     assert_eq!(setup.user_name, "Liam");
     assert!(!setup.clock.clock_24h);
     assert_eq!(setup.theme.id, "hikari");
@@ -130,7 +133,7 @@ async fn cli_and_shell_round_trip() {
     std::fs::write(paths.config_file(), "[ui]\ntheme = \"crimson-forge\"\nmonitor = \"internal\"\n").unwrap();
     let ToShell::Setup(setup) = next(&mut shell).await else { panic!("file change not picked up") };
     assert_eq!(setup.theme.id, "crimson-forge");
-    assert_eq!(setup.screen.unwrap().connector, "eDP-1");
+    assert_eq!(voice(&setup), "eDP-1");
 
     // Esc in the UI hides the HUD.
     ipc::write_frame(&mut shell, &FromShell::Dismissed).await.unwrap();

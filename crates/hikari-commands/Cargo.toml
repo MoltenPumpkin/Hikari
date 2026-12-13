@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 hikari-core.workspace = true
+hikari-display.workspace = true
 hikari-intents.workspace = true
 jiff.workspace = true
 libc.workspace = true

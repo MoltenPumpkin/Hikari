@@ -1,8 +1,9 @@
 //! Choosing monitors and placing Hikari's windows on them.
 //!
-//! Phase 2 covers one surface: the fullscreen Core HUD on one chosen monitor.
-//! Multi-monitor dashboards, profiles and layer-shell surfaces come in phase 4.
+//! [`plan`] decides which dashboards go on which monitor; [`x11`] puts the
+//! windows there.
 
+pub mod plan;
 pub mod x11;
 
 use hikari_core::ipc::Screen;
@@ -85,6 +86,7 @@ pub fn screen(m: &Monitor) -> Screen {
         connector: m.connector.clone(),
         label: label(m),
         internal: m.internal,
+        primary: m.primary,
         x: m.x,
         y: m.y,
         width_px: m.width_px,

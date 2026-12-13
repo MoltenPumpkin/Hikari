@@ -1,0 +1,23 @@
+# A strip along the bottom of a screen with the conversation and what you
+# can say next.
+name = "Voice panel"
+mode = "panel"
+edge = "bottom"
+size = 260
+orb = true
+grid = [12, 1]
+
+[[widgets]]
+kind = "orb"
+at = [0, 0]
+size = [2, 1]
+
+[[widgets]]
+kind = "transcript"
+at = [2, 0]
+size = [6, 1]
+
+[[widgets]]
+kind = "suggestions"
+at = [8, 0]
+size = [4, 1]

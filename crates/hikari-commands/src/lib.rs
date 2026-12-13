@@ -34,6 +34,8 @@ pub enum Effect {
     HideHud,
     /// Show the HUD on another monitor.
     MoveHud(hikari_core::ipc::MoveTarget),
+    /// Change or describe the monitor layout; the daemon says how it went.
+    Monitors(hikari_core::ipc::MonitorAction),
     SetTheme(String),
     /// Stop speaking, silence ringing, drop a pending question.
     Stop,
@@ -82,6 +84,27 @@ pub struct Context {
     pub profile: Arc<SystemProfile>,
     /// (id, display name) of each theme.
     pub themes: Vec<(String, String)>,
+    /// (id, display name) of each dashboard.
+    pub dashboards: Vec<(String, String)>,
+    /// The monitors connected now, and the names given them in monitors.toml.
+    pub screens: Vec<hikari_core::ipc::Screen>,
+    pub monitor_names: std::collections::BTreeMap<String, String>,
+    /// Names of the saved monitor profiles.
+    pub profiles: Vec<String>,
+}
+
+impl Context {
+    /// A context with this machine's facts and nothing else.
+    pub fn new(profile: Arc<SystemProfile>) -> Self {
+        Self {
+            profile,
+            themes: Vec::new(),
+            dashboards: Vec::new(),
+            screens: Vec::new(),
+            monitor_names: Default::default(),
+            profiles: Vec::new(),
+        }
+    }
 }
 
 pub struct Commands {
@@ -96,7 +119,28 @@ pub struct Commands {
 /// Names for slots that depend on this machine: installed apps and themes.
 pub struct Names {
     apps: Arc<apps::Index>,
-    themes: Vec<(String, String)>,
+    ctx: Context,
+}
+
+/// Lower case letters and digits only: "Minimal Clock" and "minimal-clock" agree.
+fn squash(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// An exact (id or name) match, or else one containing `words` when they are
+/// long enough not to match by accident.
+fn find_named(list: &[(String, String)], words: &str) -> Option<(String, f32)> {
+    let w = squash(words);
+    if w.is_empty() {
+        return None;
+    }
+    if let Some((id, _)) = list.iter().find(|(id, name)| squash(id) == w || squash(name) == w) {
+        return Some((id.clone(), 1.0));
+    }
+    if w.len() < 4 {
+        return None;
+    }
+    list.iter().find(|(id, name)| squash(id).contains(&w) || squash(name).contains(&w)).map(|(id, _)| (id.clone(), 0.8))
 }
 
 impl Lexicon for Names {
@@ -105,11 +149,19 @@ impl Lexicon for Names {
             "app" => self.apps.find(words).map(|(a, q)| (a.name.clone(), q)),
             "theme" => {
                 let w = hikari_core::theme::normalize_id(words);
-                self.themes
+                self.ctx
+                    .themes
                     .iter()
                     .find(|(id, name)| *id == w || hikari_core::theme::normalize_id(name) == w)
                     .map(|(id, _)| (id.clone(), 1.0))
             }
+            "dashboard" => find_named(&self.ctx.dashboards, words),
+            "profile" => {
+                let list: Vec<(String, String)> = self.ctx.profiles.iter().map(|p| (p.clone(), p.clone())).collect();
+                find_named(&list, words)
+            }
+            "monitor" => hikari_display::plan::resolve(&self.ctx.screens, &self.ctx.monitor_names, words)
+                .map(|s| (s.id.clone(), 1.0)),
             _ => None,
         }
     }
@@ -160,7 +212,7 @@ impl Commands {
     }
 
     pub fn lexicon(&self) -> Names {
-        Names { apps: self.apps.read().unwrap_or_else(|e| e.into_inner()).clone(), themes: self.ctx().themes }
+        Names { apps: self.apps.read().unwrap_or_else(|e| e.into_inner()).clone(), ctx: self.ctx() }
     }
 
     fn zone(&self) -> TimeZone {
@@ -800,6 +852,56 @@ impl Commands {
                     _ => MoveTarget::Next,
                 };
                 Response::quiet().effect(Effect::MoveHud(target))
+            }
+            "monitors.identify" | "monitors.list" | "dashboard.assign" | "dashboard.remove" | "dashboard.clear"
+            | "profile.use" | "profile.auto" | "profile.save" | "monitors.name" => {
+                use hikari_core::ipc::MonitorAction;
+                let name = |slot: &str| match m.slot(slot) {
+                    Some(Value::Name(v) | Value::Text(v)) => Some(v.clone()),
+                    _ => None,
+                };
+                let monitor =
+                    || name("monitor").ok_or_else(|| "Which monitor? Say left, right, or a number.".to_string());
+                let dashboard = || {
+                    name("dashboard").ok_or_else(|| {
+                        let names: Vec<String> = ctx.dashboards.iter().map(|(_, n)| n.clone()).collect();
+                        format!("I don't have that dashboard. Try {}", join(&names).replace(" and ", " or "))
+                    })
+                };
+                let action = match handler {
+                    "monitors.identify" => MonitorAction::Identify,
+                    "monitors.list" => MonitorAction::List,
+                    "dashboard.assign" => MonitorAction::Assign { dashboard: dashboard()?, monitor: monitor()? },
+                    "dashboard.remove" => MonitorAction::Clear {
+                        monitor: name("monitor").unwrap_or_default(),
+                        dashboard: Some(dashboard()?),
+                    },
+                    "dashboard.clear" => MonitorAction::Clear { monitor: monitor()?, dashboard: None },
+                    "profile.use" => match name("profile") {
+                        Some(p) => MonitorAction::UseProfile { name: p },
+                        None if ctx.profiles.is_empty() => {
+                            return Err("You haven't saved any profiles. Say save this layout as, and a name.".into());
+                        }
+                        None => {
+                            return Err(format!(
+                                "I don't have that profile. Try {}",
+                                join(&ctx.profiles).replace(" and ", " or ")
+                            ));
+                        }
+                    },
+                    "profile.auto" => MonitorAction::UseProfile { name: "auto".into() },
+                    "profile.save" => {
+                        MonitorAction::SaveProfile { name: name("name").ok_or("What should I call it?")? }
+                    }
+                    _ => {
+                        MonitorAction::Name { monitor: monitor()?, name: name("name").ok_or("What should I call it?")? }
+                    }
+                };
+                Response::quiet().effect(Effect::Monitors(action))
+            }
+            "dashboard.list" => {
+                let names: Vec<String> = ctx.dashboards.iter().map(|(_, n)| n.clone()).collect();
+                Response::say(format!("I have {} dashboards: {}.", names.len(), join(&names)))
             }
             "theme.set" => {
                 let Some(Value::Name(id)) = m.slot("theme") else {

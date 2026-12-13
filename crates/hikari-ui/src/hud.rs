@@ -15,6 +15,13 @@ pub fn color(c: Rgba, alpha: f32) -> Color {
     Color { r, g, b, a: (a * alpha).clamp(0.0, 1.0) }
 }
 
+/// Fill the window with the theme's background at `alpha` (the glass).
+pub fn background(frame: &mut Frame, size: Size, theme: &hikari_core::theme::Theme, alpha: f32) {
+    if alpha > 0.002 {
+        frame.fill_rectangle(Point::ORIGIN, size, color(theme.colors.background, alpha));
+    }
+}
+
 /// Stroke `path` with a soft glow: wide faint passes under a crisp line.
 /// `glow` is the theme's glow strength (0 = no glow).
 pub fn glow_stroke(frame: &mut Frame, path: &Path, c: Rgba, width: f32, alpha: f32, glow: f32) {

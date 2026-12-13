@@ -11,6 +11,22 @@ impl Lexicon for Names {
         let list: &[&str] = match kind {
             "app" => &["firefox", "terminal", "spotify", "calculator", "steam", "files", "text editor"],
             "theme" => &["hikari", "crimson forge", "arctic", "phosphor"],
+            "dashboard" => &["minimal clock", "sidebar", "voice panel", "main hud"],
+            "profile" => &["desk", "presenting", "laptop"],
+            "monitor" => &[
+                "left screen",
+                "right screen",
+                "monitor 2",
+                "laptop screen",
+                "big screen",
+                "left monitor",
+                "screen 2",
+                "right monitor",
+                "monitor 1",
+                "laptop",
+                "left",
+                "right",
+            ],
             _ => &[],
         };
         list.iter().find(|n| **n == words).map(|n| (n.to_string(), 1.0))
@@ -137,6 +153,14 @@ fn hud_phrases_leave_neighbours_alone() {
         ("set the screen brightness to 50 percent", "brightness.set"),
         ("go to sleep", "power.sleep"),
         ("lock the screen", "power.lock"),
+        ("put the hud on screen 2", "hud.move_to"),
+        ("put the minimal clock on the left screen", "dashboard.assign"),
+        ("switch to the desk profile", "profile.use"),
+        ("switch to the arctic theme", "theme.set"),
+        ("save this layout as presenting", "profile.save"),
+        ("clear the left screen", "dashboard.clear"),
+        ("identify monitors", "monitors.identify"),
+        ("what's on my screens", "monitors.list"),
     ] {
         assert_eq!(one(text), (id.to_string(), Level::High), "{text}");
     }

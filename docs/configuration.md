@@ -5,9 +5,11 @@ Hikari follows the XDG base-directory specification:
 | Path | Contents |
 |---|---|
 | `~/.config/hikari/` | Your configuration and overrides |
+| `~/.config/hikari/monitors.toml` | Which dashboards go on which monitor, and monitor names (see [dashboards.md](dashboards.md)) |
+| `~/.config/hikari/dashboards/` | Your own dashboards |
 | `~/.cache/hikari/profile.toml` | The last detection result (safe to delete) |
 | `~/.local/share/hikari/` | Models and databases |
-| `~/.local/state/hikari/` | Logs and history |
+| `~/.local/state/hikari/` | Logs, history, and the monitors Hikari has seen |
 
 Each honours its `XDG_*_HOME` variable.
 
@@ -22,7 +24,8 @@ are ignored and listed by `hikari status`.
 
 [ui]
 theme = "hikari"          # hikari, crimson-forge, arctic, phosphor, or your own
-monitor = "cursor"        # cursor (whichever monitor the mouse pointer is on
+monitor = "cursor"        # where the HUD opens when no monitor profile says:
+                          # cursor (whichever monitor the mouse pointer is on
                           # when the HUD opens), primary, internal, external,
                           # largest, a connector (DP-1), a monitor id from
                           # `hikari doctor`, or part of its name ("M27UP")

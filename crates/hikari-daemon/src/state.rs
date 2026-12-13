@@ -1,13 +1,14 @@
 //! The daemon's shared state and everything that changes it.
 
 use crate::conversation::{Conversation, Source};
-use hikari_commands::Context;
 use hikari_commands::schedule::Schedule;
 use hikari_core::config::{self, Config};
+use hikari_core::dashboard::Dashboards;
 use hikari_core::ipc::{
     Caption, CaptionKind, ClockFacts, Live, MoveTarget, Reply, Request, SessionFacts, ShellSetup, ShellStatus, Speaker,
     Status, ThemeSummary, ToShell, TranscriptLine, VoicePhase, VoiceState,
 };
+use hikari_core::monitors::MonitorsConfig;
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
 use hikari_core::theme::{Themes, normalize_id};
@@ -36,8 +37,22 @@ pub struct Inner {
     pub setup: ShellSetup,
     pub setup_warnings: Vec<String>,
     pub demo: Option<AbortHandle>,
-    /// The monitor the HUD is on (`Screen::id`), as the shell last reported.
-    pub hud_screen: Option<String>,
+    /// Built-in dashboards and those in ~/.config/hikari/dashboards.
+    pub dashboards: Dashboards,
+    /// ~/.config/hikari/monitors.toml.
+    pub monitors: MonitorsConfig,
+    pub monitors_warnings: Vec<String>,
+    /// A profile chosen by name, until the monitors change.
+    pub manual_profile: Option<String>,
+    /// The profile the layout came from last time.
+    pub layout_profile: Option<String>,
+    /// For this session the dashboard with the voice was moved to this monitor.
+    pub moved_to: Option<String>,
+    /// The monitor the voice should be on: under the pointer when the HUD
+    /// opened, or the one it was moved to.
+    pub voice_screen: Option<String>,
+    /// Monitors seen before (`Screen::id`), so a new one is welcomed once.
+    pub seen: Vec<String>,
 }
 
 pub struct Daemon {
@@ -73,18 +88,28 @@ impl Daemon {
             setup: placeholder_setup(),
             setup_warnings: Vec::new(),
             demo: None,
-            hud_screen: None,
+            dashboards: Dashboards::load(&paths.dashboards()),
+            monitors: MonitorsConfig::default(),
+            monitors_warnings: Vec::new(),
+            manual_profile: None,
+            layout_profile: None,
+            moved_to: None,
+            voice_screen: None,
+            seen: crate::layout::load_seen(&paths),
         };
+        (inner.monitors, inner.monitors_warnings) = MonitorsConfig::load(&paths.monitors_file());
+        crate::layout::remember_screens(&paths, &mut inner, true);
         let (setup, warnings) = build_setup(&inner);
         inner.setup = setup;
         inner.setup_warnings = warnings;
-        for w in inner.config_warnings.iter().chain(&inner.setup_warnings) {
+        inner.layout_profile = crate::layout::active_profile(&inner).0.map(|p| p.name.clone());
+        for w in inner.config_warnings.iter().chain(&inner.setup_warnings).chain(&inner.monitors_warnings) {
             tracing::warn!("{w}");
         }
-        let ctx = Context {
-            profile: Arc::new(inner.profile.clone()),
-            themes: inner.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect(),
-        };
+        for w in &inner.dashboards.warnings {
+            tracing::warn!("{w}");
+        }
+        let ctx = crate::layout::context(&inner);
         let schedule = Arc::new(Schedule::load(Some(&paths.state.join("schedule.json"))));
         let talk = Arc::new(Conversation::new(&paths.config.join("commands"), schedule, ctx));
         for w in talk.warnings() {
@@ -122,7 +147,7 @@ impl Daemon {
     }
 
     /// Recompute the shell setup and send it if it changed.
-    fn refresh_setup(&self, inner: &mut Inner) {
+    pub(crate) fn refresh_setup(&self, inner: &mut Inner) {
         let (setup, warnings) = build_setup(inner);
         for w in warnings.iter().filter(|w| !inner.setup_warnings.contains(w)) {
             tracing::warn!("{w}");
@@ -134,10 +159,24 @@ impl Daemon {
         }
     }
 
+    /// New facts about the machine; when the monitors changed, lay the
+    /// dashboards out again and say what happened.
     pub fn set_profile(&self, profile: SystemProfile) {
         let mut inner = self.lock();
+        let before = inner.setup.clone();
         inner.profile = profile;
+        let toasts = crate::layout::monitors_changed(&self.paths, &mut inner, &before);
         self.refresh_setup(&mut inner);
+        inner.layout_profile = crate::layout::active_profile(&inner).0.map(|p| p.name.clone());
+        for toast in toasts.finish(&before, &inner) {
+            self.broadcast(ToShell::Toast(toast));
+        }
+        drop(inner);
+        self.talk.refresh_context(self);
+    }
+
+    pub(crate) fn send(&self, msg: ToShell) {
+        self.broadcast(msg);
     }
 
     pub fn profile(&self) -> SystemProfile {
@@ -158,8 +197,20 @@ impl Daemon {
         inner.config = loaded.config;
         inner.config_warnings = loaded.warnings;
         inner.themes = themes;
+        let dashboards = Dashboards::load(&self.paths.dashboards());
+        for w in dashboards.warnings.iter().filter(|w| !inner.dashboards.warnings.contains(w)) {
+            tracing::warn!("{w}");
+        }
+        inner.dashboards = dashboards;
+        let (monitors, warnings) = MonitorsConfig::load(&self.paths.monitors_file());
+        for w in warnings.iter().filter(|w| !inner.monitors_warnings.contains(w)) {
+            tracing::warn!("{w}");
+        }
+        (inner.monitors, inner.monitors_warnings) = (monitors, warnings);
         self.refresh_setup(&mut inner);
+        inner.layout_profile = crate::layout::active_profile(&inner).0.map(|p| p.name.clone());
         drop(inner);
+        self.talk.refresh_context(self);
         self.talk.reload_commands(&self.paths.config.join("commands"));
         self.settings.send_modify(|n| *n += 1);
         tracing::info!("reloaded settings, themes and commands");
@@ -170,12 +221,46 @@ impl Daemon {
     }
 
     pub fn set_visible(&self, visible: bool) {
+        self.show(visible, true);
+    }
+
+    /// Show or hide the HUD. Shown, it opens where the pointer is (when
+    /// `ui.monitor` follows the cursor) unless `place` is false.
+    fn show(&self, visible: bool, place: bool) {
+        let pointer = {
+            let inner = self.lock();
+            let wanted = visible && place && !inner.visible;
+            if wanted && hikari_display::follows_cursor(&inner.config.ui.monitor) && is_x11(&inner.setup) {
+                Some(inner.setup.screens.clone())
+            } else {
+                None
+            }
+        };
+        // Ask the X server outside the lock.
+        let under = pointer.and_then(|screens| match hikari_display::x11::screen_under_pointer(&screens) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::debug!("{e}");
+                None
+            }
+        });
         let changed = {
             let mut inner = self.lock();
             let changed = inner.visible != visible;
             if changed {
                 inner.visible = visible;
+                if let Some(s) = under {
+                    inner.voice_screen = Some(s.id);
+                    inner.moved_to = None;
+                }
+                // Shown: the windows must be in place before they appear.
+                if visible {
+                    self.refresh_setup(&mut inner);
+                }
                 self.broadcast(ToShell::Visible(visible));
+                if !visible {
+                    self.refresh_setup(&mut inner);
+                }
             }
             changed
         };
@@ -187,14 +272,14 @@ impl Daemon {
     /// Show the HUD on the monitor `target` names. Returns the monitor's name,
     /// or why it cannot move.
     pub fn move_hud(&self, target: MoveTarget) -> Result<String, String> {
-        let (setup, visible, on, shell) = {
+        let (setup, shell) = {
             let inner = self.lock();
-            (inner.setup.clone(), inner.visible, inner.hud_screen.clone(), inner.shell.clone())
+            (inner.setup.clone(), inner.shell.clone())
         };
         if let ShellStatus::Off(reason) | ShellStatus::Failed(reason) = shell {
             return Err(format!("The HUD cannot be shown: {reason}"));
         }
-        if setup.session.display_server != "x11" {
+        if !is_x11(&setup) {
             return Err("I can only move the HUD between monitors on X11 for now.".into());
         }
         let screens = &setup.screens;
@@ -205,25 +290,21 @@ impl Daemon {
                 None
             }
         };
-        // Where the HUD is, or where it would open.
-        let current = on.as_deref().filter(|_| visible).and_then(|id| screens.iter().find(|s| s.id == id)).cloned();
-        let current = current.or_else(|| {
-            if hikari_display::follows_cursor(&setup.ui.monitor) { pointer() } else { None }.or(setup.screen.clone())
-        });
+        // Where the voice is, or would be.
+        let current = setup.surfaces.iter().find(|s| s.voice).map(|s| s.screen.clone()).or_else(pointer);
         let screen = match target {
             MoveTarget::Here => pointer().ok_or("I can't tell where the mouse pointer is.")?,
-            _ => crate::monitors::pick(screens, current.as_ref(), target)?,
+            _ => hikari_display::plan::pick(screens, current.as_ref(), target)?,
         };
         tracing::info!("moving the HUD to {} ({})", screen.label, screen.connector);
-        let name = screen.label.clone();
-        self.broadcast(ToShell::MoveTo(screen));
-        self.set_visible(true);
-        Ok(name)
-    }
-
-    /// The shell says which monitor the HUD is on.
-    pub fn set_hud_screen(&self, id: Option<String>) {
-        self.lock().hud_screen = id;
+        {
+            let mut inner = self.lock();
+            inner.moved_to = Some(screen.id.clone());
+            inner.voice_screen = Some(screen.id.clone());
+            self.refresh_setup(&mut inner);
+        }
+        self.show(true, false);
+        Ok(screen.label)
     }
 
     /// Whether Hikari treats everything said as a request: the HUD is showing,
@@ -314,14 +395,33 @@ impl Daemon {
             hud_visible: inner.visible,
             shell: inner.shell.clone(),
             theme: inner.setup.theme.id.clone(),
-            screen: inner.setup.screen.as_ref().map(|s| {
+            screen: inner.setup.surfaces.iter().find(|s| s.voice).map(|v| {
+                let s = &v.screen;
                 let at = format!("{} ({}, {}×{} at {},{})", s.label, s.connector, s.width_px, s.height_px, s.x, s.y);
-                if hikari_display::follows_cursor(&inner.setup.ui.monitor) {
-                    format!("the one under the mouse pointer; otherwise {at}")
+                if hikari_display::follows_cursor(&inner.setup.ui.monitor) && inner.layout_profile.is_none() {
+                    format!("{at}; it opens under the mouse pointer")
                 } else {
                     at
                 }
             }),
+            layout: inner
+                .setup
+                .surfaces
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{} on {} ({}){}",
+                        s.dashboard.name,
+                        s.screen.label,
+                        s.screen.connector,
+                        if s.voice { ", with the voice" } else { "" }
+                    )
+                })
+                .collect(),
+            monitor_profile: inner
+                .layout_profile
+                .clone()
+                .map(|p| if inner.manual_profile.is_some() { format!("{p} (chosen by hand)") } else { p }),
             voice: inner.voice,
             voice_engine: self.talk.voice.status(),
             commands: self.talk.command_count(),
@@ -445,6 +545,11 @@ impl Daemon {
                 let _ = self.shutdown.send(true);
                 Reply::Done("Hikari is stopping".into())
             }
+            Request::Monitors(action) => match self.monitors(action) {
+                Ok(crate::layout::Done::Said(text)) => Reply::Done(text),
+                Ok(crate::layout::Done::Report(report)) => Reply::Monitors(report),
+                Err(e) => Reply::Failed(e),
+            },
             Request::MoveHud(target) => match self.move_hud(target) {
                 Ok(name) => Reply::Done(format!("HUD moved to {name}")),
                 Err(e) => Reply::Failed(e),
@@ -467,15 +572,16 @@ pub fn build_setup(inner: &Inner) -> (ShellSetup, Vec<String>) {
         warnings.push(format!("theme `{wanted}` was not found; using the default theme"));
     }
     let theme = inner.themes.get_or_default(&normalize_id(&wanted)).clone();
-    let choice = hikari_display::choose(&inner.profile.monitors, &ui.monitor);
-    warnings.extend(choice.warning);
     let p = &inner.profile;
+    let screens = hikari_display::screens(&p.monitors);
+    let (surfaces, more) = crate::layout::surfaces(inner, &screens);
+    warnings.extend(more);
     let user_name =
         [&p.user.display_name, &p.user.username].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_default();
     let setup = ShellSetup {
         theme,
-        screen: choice.monitor.map(hikari_display::screen),
-        screens: hikari_display::screens(&p.monitors),
+        surfaces,
+        screens,
         session: SessionFacts {
             display_server: p.session.display_server.to_string(),
             desktop: p.session.desktop.clone(),
@@ -494,12 +600,16 @@ pub fn build_setup(inner: &Inner) -> (ShellSetup, Vec<String>) {
     (setup, warnings)
 }
 
+pub(crate) fn is_x11(setup: &ShellSetup) -> bool {
+    setup.session.display_server == "x11"
+}
+
 fn placeholder_setup() -> ShellSetup {
     let inner_themes = Themes::built_in();
     ShellSetup {
         theme: inner_themes.get_or_default("").clone(),
         ui: Default::default(),
-        screen: None,
+        surfaces: Vec::new(),
         screens: Vec::new(),
         session: SessionFacts { display_server: String::new(), desktop: None, compositing: false, text_scale: 1.0 },
         clock: ClockFacts { clock_24h: true, timezone: "UTC".into(), language: "en".into() },

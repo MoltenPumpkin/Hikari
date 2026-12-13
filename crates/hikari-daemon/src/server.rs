@@ -132,7 +132,6 @@ async fn shell_session(daemon: Arc<Daemon>, stream: UnixStream) -> io::Result<()
             incoming = in_rx.recv() => match incoming {
                 Some(FromShell::Dismissed) => daemon.set_visible(false),
                 Some(FromShell::Problem(p)) => tracing::warn!("UI: {p}"),
-                Some(FromShell::OnScreen(id)) => daemon.set_hud_screen(id),
                 None => break Ok(()),
             },
         }

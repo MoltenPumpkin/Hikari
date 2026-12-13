@@ -8,7 +8,7 @@
 
 pub mod conversation;
 pub mod demo;
-pub mod monitors;
+pub mod layout;
 pub mod server;
 pub mod state;
 pub mod suggest;
@@ -192,8 +192,8 @@ async fn ring_due_items(daemon: Arc<Daemon>) {
 
 /// A cheap fingerprint of the settings files: (path, modified, length).
 fn fingerprint(paths: &Paths) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
-    let mut files = vec![paths.config_file()];
-    for dir in [paths.themes(), paths.config.join("commands")] {
+    let mut files = vec![paths.config_file(), paths.monitors_file()];
+    for dir in [paths.themes(), paths.config.join("commands"), paths.dashboards()] {
         if let Ok(entries) = std::fs::read_dir(dir) {
             files.extend(entries.flatten().map(|e| e.path()));
         }
@@ -210,7 +210,7 @@ fn fingerprint(paths: &Paths) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
         .collect()
 }
 
-/// Reload when hikari.toml, a theme or a command file changes. Polling two small
+/// Reload when hikari.toml, monitors.toml, a theme, a dashboard or a command file changes. Polling two small
 /// directories every second costs nothing measurable and needs no inotify.
 async fn watch_files(daemon: Arc<Daemon>) {
     let mut last = fingerprint(&daemon.paths);

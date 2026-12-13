@@ -108,7 +108,7 @@ pub async fn send(paths: &Paths, req: Request) -> Result<Reply> {
 }
 
 /// Print a reply; failures become errors (non-zero exit).
-fn finish(reply: Reply) -> Result<()> {
+pub fn finish(reply: Reply) -> Result<()> {
     match reply {
         Reply::Done(msg) => {
             println!("{msg}");
@@ -287,7 +287,13 @@ pub fn render_status(s: &Status, paths: &Paths) -> String {
     };
     row(&mut out, "UI", ui);
     row(&mut out, "HUD", if s.hud_visible { "visible".into() } else { "hidden".into() });
-    row(&mut out, "Screen", s.screen.clone().unwrap_or_else(|| dim("chosen by the window system")));
+    row(&mut out, "Screen", s.screen.clone().unwrap_or_else(|| dim("decided when the HUD opens")));
+    if let Some(p) = &s.monitor_profile {
+        row(&mut out, "Profile", p.clone());
+    }
+    for (i, l) in s.layout.iter().enumerate() {
+        row(&mut out, if i == 0 { "Dashboards" } else { "" }, l.clone());
+    }
     row(&mut out, "Theme", s.theme.clone());
     let speaker = if s.voice.speaker == Speaker::Claude { " (Claude)" } else { "" };
     row(&mut out, "Orb", format!("{}{speaker}", s.voice.phase.as_str()));

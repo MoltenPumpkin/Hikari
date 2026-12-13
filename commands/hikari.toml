@@ -55,6 +55,66 @@ phrases = ["(move|go|switch|jump) [over] to [the|my] (external|big|main|desktop)
 examples = ["move to the external monitor", "big screen", "go to the external display", "show the hud on the big screen"]
 
 [[command]]
+id = "monitors.identify"
+summary = "Show each monitor's number and name on it"
+phrases = ["identify [the|my] (monitors|screens|displays)", "which (monitor|screen|display) is which", "show [me] [the] (monitor|screen|display) (numbers|names)", "number [the|my] (monitors|screens|displays)", "label [the|my] (monitors|screens|displays)"]
+examples = ["identify monitors", "which screen is which", "show the monitor numbers", "identify my screens"]
+
+[[command]]
+id = "monitors.list"
+summary = "Say what is on each monitor"
+phrases = ["what is on [the|my] (monitors|screens|displays)", "what's on [the|my] (monitors|screens|displays)", "(list|describe) [the|my] (monitors|screens|displays) [layout]", "what (layout|profile) (is this|am i using|are you using)", "which (layout|profile) is (on|active)"]
+examples = ["what's on my screens", "list my monitors", "what profile am I using", "what is on the displays"]
+
+[[command]]
+id = "dashboard.assign"
+summary = "Put a dashboard on a monitor"
+phrases = ["(put|show|place|move) [the] {dashboard} [dashboard] (on|onto|to) [the|my] {monitor}", "(put|show) {monitor} [to] [the] {dashboard} [dashboard]", "{dashboard} [dashboard] on [the|my] {monitor}"]
+examples = ["put the minimal clock on the left screen", "show the sidebar on monitor 2", "move the voice panel to the laptop screen", "minimal clock on the big screen"]
+
+[[command]]
+id = "dashboard.remove"
+summary = "Take a dashboard off a monitor"
+phrases = ["(remove|take) [the] {dashboard} [dashboard] (off|from) [the|my] {monitor}", "(remove|take away|get rid of) [the] {dashboard} [dashboard]"]
+examples = ["remove the minimal clock from the left screen", "take the sidebar off monitor 2", "get rid of the minimal clock", "remove the voice panel"]
+
+[[command]]
+id = "dashboard.clear"
+summary = "Take every dashboard off a monitor"
+phrases = ["clear [the|my] {monitor}", "(take|remove) everything (off|from) [the|my] {monitor}", "(empty|blank) [the|my] {monitor}"]
+examples = ["clear the left screen", "take everything off monitor 2", "clear the laptop screen", "empty the big screen"]
+
+[[command]]
+id = "dashboard.list"
+summary = "List the dashboards"
+phrases = ["what dashboards (do you have|are there|are available|can i use)", "(list|show) [me] [the|all|my] [the] dashboards", "which dashboards (do you have|can i use)"]
+examples = ["what dashboards do you have", "list the dashboards", "show me all the dashboards"]
+
+[[command]]
+id = "profile.use"
+summary = "Switch to a saved monitor profile"
+phrases = ["(switch|change|go) to [the|my] {profile} (profile|layout|setup)", "use [the|my] {profile} (profile|layout|setup)", "{profile} (profile|layout)", "(load|apply) [the|my] {profile} (profile|layout|setup)"]
+examples = ["switch to the desk profile", "use the presenting layout", "desk profile", "load the laptop layout"]
+
+[[command]]
+id = "profile.auto"
+summary = "Choose the monitor profile automatically again"
+phrases = ["(automatic|auto) (profile|layout)", "(choose|pick) [the] (profile|layout) (automatically|yourself|for me)", "go back to [the] (automatic|normal|default) (profile|layout)", "reset [the] (profile|layout)"]
+examples = ["automatic profile", "choose the layout yourself", "go back to the automatic layout", "reset the layout"]
+
+[[command]]
+id = "profile.save"
+summary = "Save the current monitor layout as a profile"
+phrases = ["save [this|the] [current] (layout|setup|profile|screens) as [the|a] {name:label} [profile|layout]", "save this as [the|a] {name:label} [profile|layout]", "remember [this|the] [current] (layout|setup|profile) as [the|a] {name:label} [profile|layout]"]
+examples = ["save this layout as presenting", "save the setup as gaming", "remember this layout as movie night", "save this as presenting"]
+
+[[command]]
+id = "monitors.name"
+summary = "Give a monitor a name to call it by"
+phrases = ["(call|name|rename) [the|my] {monitor} [as|to] [the] {name:label}", "the {monitor} is (called|named) [the] {name:label}"]
+examples = ["call the left screen the desk monitor", "name monitor 2 big", "rename the laptop screen to small", "the right screen is called tv"]
+
+[[command]]
 id = "theme.set"
 summary = "Switch the colour theme"
 phrases = ["(switch|change|set) [the] (theme|colors|colours) to {theme}", "use [the] {theme} theme", "(switch|change|go) to [the] {theme} theme", "{theme} theme", "theme {theme}", "(make it|go) {theme}"]

@@ -1201,6 +1201,7 @@ name = "hikari-commands"
 version = "0.1.0"
 dependencies = [
  "hikari-core",
+ "hikari-display",
  "hikari-intents",
  "jiff",
  "libc",

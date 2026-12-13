@@ -1,0 +1,29 @@
+# A narrow strip on the edge of a screen that stays up while you work:
+# the time, a small orb when it has the voice, and the conversation.
+name = "Sidebar"
+mode = "sidebar"
+edge = "right"
+size = 380
+show = "always"
+orb = true
+grid = [1, 12]
+
+[[widgets]]
+kind = "clock"
+at = [0, 0]
+size = [1, 2]
+
+[[widgets]]
+kind = "date"
+at = [0, 2]
+size = [1, 1]
+
+[[widgets]]
+kind = "orb"
+at = [0, 3]
+size = [1, 3]
+
+[[widgets]]
+kind = "transcript"
+at = [0, 6]
+size = [1, 6]

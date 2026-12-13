@@ -1,0 +1,5 @@
+# The Core HUD: clock, voice orb, transcript and suggestions, fullscreen.
+name = "Main HUD"
+mode = "fullscreen"
+layout = "core"
+orb = true

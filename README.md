@@ -8,10 +8,11 @@ Hikari runs on any distribution, desktop, display server (X11 or Wayland),
 audio server and GPU. It detects your machine and picks sensible defaults;
 every detected value can be overridden.
 
-> **Status: phase 3 of 9.** Detection, `hikari doctor`, the background
+> **Status: phase 4 of 9.** Detection, `hikari doctor`, the background
 > service, the Core HUD, the voice loop (wake word, speech recognition,
-> spoken replies) and the first 72 commands work today. Multi-monitor
-> placement, the boot sequence and the full command library come next.
+> spoken replies), dashboards on every monitor with profiles that follow what
+> is plugged in, and the first 89 commands work today. The boot sequence and
+> the full command library come next.
 
 ## Try it
 
@@ -75,12 +76,33 @@ monitor", "monitor 2", "laptop screen", "external monitor" and "come here"
 (the monitor your mouse is on) work too. A moved HUD stays put until you hide
 it; next time it opens where your mouse is again.
 
+### Every monitor
+
+Hikari can put a **dashboard** on each monitor: the full HUD, a big clock, a
+sidebar, a panel along the bottom, or one you design. Say "put the minimal
+clock on the left screen" or "show the sidebar on monitor 2", and "save this
+layout as presenting" to keep it. Layouts are **profiles**: Hikari picks the
+one that matches the monitors plugged in, restores a monitor's layout when it
+comes back, moves its dashboards to the other screens when it goes, and asks
+what to do with a monitor it has never seen. "Identify monitors" puts a big
+number and name on each screen. See [docs/dashboards.md](docs/dashboards.md).
+
+| Command | What it does |
+|---|---|
+| `hikari monitors` | Each monitor, the names it answers to (`left`, `laptop`, `2`, …) and what it shows |
+| `hikari monitors identify` | A big number and name on every screen for a few seconds |
+| `hikari monitors assign minimal clock on left` | Put a dashboard on a monitor (saved in the profile in use) |
+| `hikari monitors remove sidebar` / `clear 2` | Take a dashboard away, or everything off a monitor |
+| `hikari monitors save presenting` / `profile desk` / `profile auto` | Save the layout as a profile, use one by hand, or go back to choosing automatically |
+| `hikari monitors name 2 big` | Give a monitor a name to call it by |
+| `hikari dashboards` | The dashboards there are, built in and your own |
+
 | Command | What it does |
 |---|---|
 | `hikari start` / `hikari stop` | Start or stop Hikari (`--hidden` starts without showing the HUD) |
 | `hikari status` | Whether the service and the UI are running, which monitor the HUD uses, warnings |
 | `hikari show` / `hide` / `toggle` | Show or hide the HUD; `show` and `toggle` start Hikari if needed |
-| `hikari move` | Move the HUD to the next monitor; or `left`, `right`, `here` (under the mouse), `laptop`, `external`, or a number counting from the left (X11) |
+| `hikari move` | Move the HUD to the next monitor; or `left`, `right`, `here` (under the mouse), `laptop`, `external`, or a number counting from the left (X11); a full-screen dashboard on that monitor swaps places with it |
 | `hikari theme` | List themes; `hikari theme arctic` switches and saves (`--session` to not save) |
 | `hikari demo` | A 20-second run through every orb state |
 | `hikari orb listening` | Set the orb by hand: `idle`, `listening`, `thinking`, `speaking`; add `--claude` for Claude's colour |
@@ -98,8 +120,9 @@ turns violet whenever Claude is the one thinking or speaking.
 
 `hikari-shell --preview` opens the HUD in a normal window without the service,
 looping the demo. Add `--theme phosphor`, `--state thinking --claude`,
-`--conversation` for a sample transcript, or `--screenshot hud.png` to save an
-image.
+`--conversation` for a sample transcript, `--dashboard sidebar --size 380x1080`
+for another dashboard, `--overlay identify` or `--overlay toast` for the
+notices, or `--screenshot hud.png` to save an image.
 
 ## Talk to Hikari
 
@@ -135,11 +158,11 @@ nothing you say leaves it.
 | `hikari mics` | List microphones, for `voice.microphone` |
 | `hikari voice` | Load every speech model and report how long each takes (`--mic` for a live microphone test showing the level, the wake word and what was heard; `--transcribe file.wav`; `--speak "text"`) |
 
-The 79 built-in commands cover the time and date, time zones, timers, alarms,
+The 89 built-in commands cover the time and date, time zones, timers, alarms,
 reminders, a stopwatch, arithmetic and unit conversion, volume and the
 microphone, media playback, screen brightness, battery, CPU, memory, disk and
 temperature, opening, closing and switching apps, network status, power
-actions, themes and the HUD. Add your own, which can run programs, in
+actions, themes, the HUD, and the dashboards on your monitors. Add your own, which can run programs, in
 `~/.config/hikari/commands/`; see [docs/commands.md](docs/commands.md).
 
 The speech engine is [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): a
@@ -160,19 +183,24 @@ Four themes are built in: **Hikari** (white-gold and cyan, the default),
 
 ### Displays and compositors
 
-| Session | How the HUD is placed |
+| Session | How dashboards are placed |
 |---|---|
-| X11 (Cinnamon, MATE, Xfce, KDE on X11, i3, …) | Moved onto the monitor under the pointer (or the one you chose), then made fullscreen with EWMH hints; translucent when a compositor runs |
-| Wayland (Sway, Hyprland, KDE, GNOME, …) | Fullscreen on the output the compositor chooses, usually the focused one; per-output placement and layer-shell surfaces arrive in phase 4 |
+| X11 (Cinnamon, MATE, Xfce, KDE on X11, i3, …) | Each dashboard on its own monitor: full-screen ones made fullscreen there with EWMH hints, sidebars and panels as docks on every workspace, windowed ones centred; identify cards and notices drawn over everything; translucent when a compositor runs |
+| Wayland (Sway, Hyprland, KDE, GNOME, …) | One dashboard (the one with the voice), fullscreen on the output the compositor chooses, usually the focused one. Placing dashboards on chosen outputs and docking them needs the layer-shell protocol, which comes in a later phase |
 
 On X11, the HUD keeps the compositor on for its window so the glass
-background stays translucent while fullscreen.
+background stays translucent while fullscreen. A sidebar or panel that is
+always shown reserves its edge so maximised windows keep clear of it, but
+only on an outer edge of the desktop: the standard measures reserved space
+from the desktop's edges, so an edge between two monitors cannot be reserved
+without blocking the monitor beyond it.
 
 ### Resource use
 
-With the HUD hidden, `hikarid` and `hikari-shell` measured 0% CPU and about
-30 MiB of memory together. With the HUD showing, the parts of the orb that
-are not moving are cached and the window redraws at 20 frames per second
+With the HUD hidden and no dashboard set to stay up, `hikarid` and
+`hikari-shell` measured 0% CPU and about 30 MiB of memory together. A
+dashboard that stays up (`show = "always"`) redraws at the idle frame rate.
+With the HUD showing, the parts of the orb that are not moving are cached and the window redraws at 20 frames per second
 when idle (10 on battery), 60 only while something changes. The frame rates
 are configurable.
 
@@ -207,14 +235,14 @@ See [docs/configuration.md](docs/configuration.md).
 
 | Crate | Purpose |
 |---|---|
-| `hikari-core` | Shared types: the system profile, settings, themes, the IPC protocol, XDG paths, logging |
+| `hikari-core` | Shared types: the system profile, settings, themes, dashboards, monitor profiles, the IPC protocol, XDG paths, logging |
 | `hikari-detect` | Hardware and environment detection, hotplug, dependency checks |
-| `hikari-display` | Choosing a monitor and placing windows on it |
+| `hikari-display` | Monitor names and numbers, which dashboard goes where, and placing windows on a monitor |
 | `hikari-intents` | Understanding requests: normalising speech, slots (durations, times, units, places, maths), fuzzy phrase matching, splitting one sentence into several commands |
 | `hikari-commands` | The built-in commands, their handlers, and timers, alarms and reminders |
 | `hikari-audio` | `hikari-voice`: microphone and speaker, the wake word, recognition and speech |
 | `hikari-daemon` | `hikarid`: the background service; holds the conversation, supervises the UI and the speech worker and restarts them if they stop |
-| `hikari-ui` | `hikari-shell`: the HUD, its drawing components and the orb |
+| `hikari-ui` | `hikari-shell`: a window per dashboard, the HUD and dashboard widgets, the orb, identify cards and notices |
 | `hikari-cli` | The `hikari` command |
 | `commands/` | The built-in command files |
 

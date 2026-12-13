@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -195,6 +195,52 @@ pub enum Request {
     },
     /// Show the HUD on another monitor.
     MoveHud(MoveTarget),
+    /// Monitors, dashboards and profiles.
+    Monitors(MonitorAction),
+}
+
+/// Something to do with monitors, dashboards or profiles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonitorAction {
+    /// Report each monitor and what is on it.
+    List,
+    /// Show each monitor's number and name on it.
+    Identify,
+    /// Put a dashboard on a monitor (in the active profile, which is saved).
+    Assign { dashboard: String, monitor: String },
+    /// Take a dashboard off a monitor; every dashboard when `None`.
+    Clear { monitor: String, dashboard: Option<String> },
+    /// Use a profile by name; `auto` goes back to choosing by itself.
+    UseProfile { name: String },
+    /// Save the current layout as a profile for the monitors connected now.
+    SaveProfile { name: String },
+    /// Give a monitor a name to call it by.
+    Name { monitor: String, name: String },
+}
+
+/// What `hikari monitors` prints.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MonitorsReport {
+    pub monitors: Vec<MonitorInfo>,
+    /// The profile in use, and whether it was chosen by hand.
+    pub profile: Option<String>,
+    pub manual: bool,
+    pub profiles: Vec<String>,
+    /// (id, name, mode) of every dashboard.
+    pub dashboards: Vec<(String, String, String)>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MonitorInfo {
+    pub number: u32,
+    pub screen: Screen,
+    pub aliases: Vec<String>,
+    /// Names of the dashboards on it.
+    pub dashboards: Vec<String>,
+    /// One of them has the voice.
+    pub voice: bool,
 }
 
 /// Which monitor to move the HUD to.
@@ -270,6 +316,7 @@ pub enum Reply {
     Failed(String),
     Answer(Answer),
     Commands(Vec<CommandInfo>),
+    Monitors(Box<MonitorsReport>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -288,8 +335,12 @@ pub struct Status {
     pub hud_visible: bool,
     pub shell: ShellStatus,
     pub theme: String,
-    /// The monitor the HUD uses, described for people.
+    /// The monitor with the voice, described for people.
     pub screen: Option<String>,
+    /// Each dashboard and the monitor it is on.
+    pub layout: Vec<String>,
+    /// The monitor profile in use.
+    pub monitor_profile: Option<String>,
     pub voice: VoiceState,
     /// The speech worker: running, off, or why not.
     pub voice_engine: String,
@@ -330,8 +381,10 @@ pub enum ToShell {
     Transcript(Vec<TranscriptLine>),
     /// What is being said right now; `None` when nobody is speaking.
     Live(Option<Live>),
-    /// Show the HUD on this monitor from now until it is next hidden.
-    MoveTo(Screen),
+    /// Show each monitor's number and name for a few seconds.
+    Identify(Vec<IdentifyCard>),
+    /// A short notice in the corner of a monitor.
+    Toast(Toast),
     /// Exit cleanly (the daemon is stopping).
     Quit,
 }
@@ -343,8 +396,6 @@ pub enum FromShell {
     Dismissed,
     /// Something went wrong that the daemon should log.
     Problem(String),
-    /// The HUD is now on this monitor (its `Screen::id`), or closed (`None`).
-    OnScreen(Option<String>),
 }
 
 /// What the UI draws with.
@@ -352,16 +403,59 @@ pub enum FromShell {
 pub struct ShellSetup {
     pub theme: Theme,
     pub ui: UiConfig,
-    /// The monitor to show the HUD on; `None` lets the window system choose.
-    /// With `ui.monitor = "cursor"` this is only the fallback.
-    pub screen: Option<Screen>,
-    /// Every enabled monitor, for following the pointer.
+    /// The dashboards to show and where. Those that show with the HUD open
+    /// on `ToShell::Visible(true)`; the rest whenever they are listed.
+    pub surfaces: Vec<Surface>,
+    /// Every enabled monitor.
     pub screens: Vec<Screen>,
     pub session: SessionFacts,
     pub clock: ClockFacts,
     /// What Hikari calls the user.
     pub user_name: String,
     pub on_battery: bool,
+}
+
+/// One dashboard on one monitor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Surface {
+    /// Stable while the same dashboard stays on the same monitor.
+    pub key: String,
+    pub screen: Screen,
+    pub dashboard: crate::dashboard::Dashboard,
+    /// The dashboard's own theme, when it sets one.
+    pub theme: Option<Theme>,
+    /// This one shows the voice orb and the conversation.
+    pub voice: bool,
+}
+
+impl Surface {
+    pub fn key_for(screen_id: &str, dashboard_id: &str) -> String {
+        format!("{screen_id}/{dashboard_id}")
+    }
+}
+
+/// What `hikari monitors identify` shows on one monitor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IdentifyCard {
+    pub screen: Screen,
+    /// Counting from 1, left to right.
+    pub number: u32,
+    /// The other names it answers to: "left", "laptop", "big".
+    pub aliases: Vec<String>,
+    /// The dashboards on it now.
+    pub dashboards: Vec<String>,
+    pub seconds: f32,
+}
+
+/// A short notice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Toast {
+    pub title: String,
+    pub body: String,
+    /// Where to show it; `None` for the monitor with the voice.
+    pub screen: Option<Screen>,
+    pub seconds: f32,
+    pub warning: bool,
 }
 
 /// A monitor, in the form the UI needs.
@@ -372,6 +466,8 @@ pub struct Screen {
     /// "Gigabyte M27UP", or the connector when unknown.
     pub label: String,
     pub internal: bool,
+    #[serde(default)]
+    pub primary: bool,
     /// Geometry in the window system's coordinates (physical pixels on X11).
     pub x: i32,
     pub y: i32,
@@ -487,22 +583,33 @@ mod tests {
     use super::*;
     use crate::theme::Themes;
 
+    fn big() -> Screen {
+        Screen {
+            id: "GBT-273E-h93c1f187".into(),
+            connector: "DP-1".into(),
+            label: "Gigabyte M27UP".into(),
+            internal: false,
+            primary: true,
+            x: 1920,
+            y: 0,
+            width_px: 3840,
+            height_px: 2160,
+            scale: 1.0,
+            refresh_mhz: 60_000,
+        }
+    }
+
     fn setup() -> ShellSetup {
         ShellSetup {
             theme: Themes::built_in().get_or_default("arctic").clone(),
             ui: UiConfig { opacity: Some(0.5), ..Default::default() },
-            screen: Some(Screen {
-                id: "GBT-273E-h93c1f187".into(),
-                connector: "DP-1".into(),
-                label: "Gigabyte M27UP".into(),
-                internal: false,
-                x: 1920,
-                y: 0,
-                width_px: 3840,
-                height_px: 2160,
-                scale: 1.0,
-                refresh_mhz: 60_000,
-            }),
+            surfaces: vec![Surface {
+                key: Surface::key_for("GBT-273E-h93c1f187", "main-hud"),
+                screen: big(),
+                dashboard: crate::dashboard::Dashboards::from_sources(&[]).get("main-hud").unwrap().clone(),
+                theme: None,
+                voice: true,
+            }],
             screens: Vec::new(),
             session: SessionFacts {
                 display_server: "x11".into(),
@@ -524,6 +631,20 @@ mod tests {
             ToShell::Voice(VoiceState { phase: VoicePhase::Speaking, speaker: Speaker::Claude, level: 0.4 }),
             ToShell::Caption(Some(Caption { text: "hi".into(), kind: CaptionKind::Said, speaker: Speaker::Hikari })),
             ToShell::Caption(None),
+            ToShell::Identify(vec![IdentifyCard {
+                screen: big(),
+                number: 2,
+                aliases: vec!["right".into(), "external".into()],
+                dashboards: vec!["Main HUD".into()],
+                seconds: 5.0,
+            }]),
+            ToShell::Toast(Toast {
+                title: "New monitor".into(),
+                body: "Gigabyte M27UP".into(),
+                screen: None,
+                seconds: 8.0,
+                warning: false,
+            }),
             ToShell::Quit,
         ];
         let (mut a, mut b) = tokio::io::duplex(1 << 16);

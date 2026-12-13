@@ -1,4 +1,5 @@
-//! Placing a window fullscreen on one monitor under X11, using EWMH hints.
+//! Placing windows on one monitor under X11, using EWMH hints: fullscreen,
+//! docked to an edge (sidebars and panels), or simply moved.
 //!
 //! The window is moved onto the monitor first, so window managers that do not
 //! know `_NET_WM_FULLSCREEN_MONITORS` still fullscreen it on the right screen.
@@ -24,6 +25,12 @@ x11rb::atom_manager! {
         _NET_WM_FULLSCREEN_MONITORS,
         _NET_WM_BYPASS_COMPOSITOR,
         _NET_ACTIVE_WINDOW,
+        _NET_WM_STATE_STICKY,
+        _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DOCK,
+        _NET_WM_STRUT,
+        _NET_WM_STRUT_PARTIAL,
+        _NET_WM_DESKTOP,
     }
 }
 
@@ -148,6 +155,130 @@ fn place_on(
     Ok(())
 }
 
+/// A rectangle in X screen pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Which edge a docked window sits on, for the space it reserves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// Make `window` a dock at `rect`: on every workspace, above other windows,
+/// out of the taskbar. With `reserve`, maximised windows keep clear of it
+/// (`_NET_WM_STRUT_PARTIAL`); window managers may ignore space reserved on an
+/// edge between two monitors.
+pub fn place_docked(window: u64, rect: Rect, side: Side, reserve: bool) -> Result<(), String> {
+    let (conn, screen_num) = RustConnection::connect(None).map_err(|e| format!("cannot open the X display: {e}"))?;
+    dock_on(&conn, screen_num, window as Window, rect, side, reserve).map_err(|e| format!("X11 placement failed: {e}"))
+}
+
+fn dock_on(
+    conn: &RustConnection,
+    screen_num: usize,
+    window: Window,
+    rect: Rect,
+    side: Side,
+    reserve: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let root = conn.setup().roots[screen_num].root;
+    let atoms = Atoms::new(conn)?.reply()?;
+    let viewable = || -> bool {
+        conn.get_window_attributes(window)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+    };
+    // The window type is read when the window is mapped, so take it off the
+    // screen, set the type and hints, and map it again. The window manager
+    // may still be mapping it the first time: wait for that first.
+    wait_for(Duration::from_secs(3), viewable);
+    conn.unmap_window(window)?;
+    conn.flush()?;
+    wait_for(Duration::from_secs(1), || !viewable());
+    conn.change_property32(
+        PropMode::REPLACE,
+        window,
+        atoms._NET_WM_WINDOW_TYPE,
+        AtomEnum::ATOM,
+        &[atoms._NET_WM_WINDOW_TYPE_DOCK],
+    )?;
+    let state = [
+        atoms._NET_WM_STATE_ABOVE,
+        atoms._NET_WM_STATE_STICKY,
+        atoms._NET_WM_STATE_SKIP_TASKBAR,
+        atoms._NET_WM_STATE_SKIP_PAGER,
+    ];
+    conn.change_property32(PropMode::REPLACE, window, atoms._NET_WM_STATE, AtomEnum::ATOM, &state)?;
+    conn.change_property32(PropMode::REPLACE, window, atoms._NET_WM_DESKTOP, AtomEnum::CARDINAL, &[0xFFFF_FFFF])?;
+    conn.change_property32(PropMode::REPLACE, window, atoms._NET_WM_BYPASS_COMPOSITOR, AtomEnum::CARDINAL, &[2])?;
+    if reserve {
+        let g = conn.get_geometry(root)?.reply()?;
+        let partial = strut(rect, side, i32::from(g.width), i32::from(g.height));
+        conn.change_property32(PropMode::REPLACE, window, atoms._NET_WM_STRUT_PARTIAL, AtomEnum::CARDINAL, &partial)?;
+        conn.change_property32(PropMode::REPLACE, window, atoms._NET_WM_STRUT, AtomEnum::CARDINAL, &partial[..4])?;
+    } else {
+        conn.delete_property(window, atoms._NET_WM_STRUT_PARTIAL)?;
+        conn.delete_property(window, atoms._NET_WM_STRUT)?;
+    }
+    let geometry = ConfigureWindowAux::new().x(rect.x).y(rect.y).width(rect.width.max(1)).height(rect.height.max(1));
+    conn.configure_window(window, &geometry)?;
+    conn.map_window(window)?;
+    conn.flush()?;
+    if !wait_for(Duration::from_secs(3), viewable) {
+        return Err("the window manager did not map the docked window".into());
+    }
+    // Some window managers place a newly mapped window by their own rules.
+    conn.configure_window(window, &geometry)?;
+    conn.flush()?;
+    Ok(())
+}
+
+/// `_NET_WM_STRUT_PARTIAL` for a window at `rect` on `side`, measured from
+/// the edges of the whole X screen (`root_w` × `root_h`).
+pub fn strut(rect: Rect, side: Side, root_w: i32, root_h: i32) -> [u32; 12] {
+    let (x0, y0) = (rect.x.max(0) as u32, rect.y.max(0) as u32);
+    let (x1, y1) = ((rect.x + rect.width as i32 - 1).max(0) as u32, (rect.y + rect.height as i32 - 1).max(0) as u32);
+    let mut v = [0u32; 12];
+    match side {
+        Side::Left => (v[0], v[4], v[5]) = ((rect.x + rect.width as i32).max(0) as u32, y0, y1),
+        Side::Right => (v[1], v[6], v[7]) = ((root_w - rect.x).max(0) as u32, y0, y1),
+        Side::Top => (v[2], v[8], v[9]) = ((rect.y + rect.height as i32).max(0) as u32, x0, x1),
+        Side::Bottom => (v[3], v[10], v[11]) = ((root_h - rect.y).max(0) as u32, x0, x1),
+    }
+    v
+}
+
+/// Move and size an ordinary window once the window manager has mapped it.
+pub fn place_window(window: u64, rect: Rect) -> Result<(), String> {
+    let (conn, _) = RustConnection::connect(None).map_err(|e| format!("cannot open the X display: {e}"))?;
+    let window = window as Window;
+    let run = || -> Result<(), Box<dyn std::error::Error>> {
+        let viewable = || {
+            conn.get_window_attributes(window)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+        };
+        wait_for(Duration::from_secs(3), viewable);
+        let geometry =
+            ConfigureWindowAux::new().x(rect.x).y(rect.y).width(rect.width.max(1)).height(rect.height.max(1));
+        conn.configure_window(window, &geometry)?;
+        conn.flush()?;
+        Ok(())
+    };
+    run().map_err(|e| format!("X11 placement failed: {e}"))
+}
+
 /// Poll `done` every 20 ms until it is true or `limit` passes.
 fn wait_for(limit: Duration, done: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + limit;
@@ -189,6 +320,7 @@ pub fn screen_under_pointer(screens: &[Screen]) -> Result<Option<Screen>, String
                 connector: name.clone(),
                 label: name,
                 internal: false,
+                primary: m.primary,
                 x: i32::from(m.x),
                 y: i32::from(m.y),
                 width_px: u32::from(m.width),
@@ -214,4 +346,23 @@ fn xinerama_index(conn: &RustConnection, root: Window, screen: &Screen) -> Optio
                 && u32::from(m.height) == screen.height_px
         })
         .map(|i| i as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn struts_count_from_the_screen_edges() {
+        // Two monitors side by side: 1920 wide, then 3840 wide; 5760 in all.
+        let right = Rect { x: 5760 - 380, y: 0, width: 380, height: 2160 };
+        let v = strut(right, Side::Right, 5760, 2160);
+        assert_eq!((v[1], v[6], v[7]), (380, 0, 2159));
+        let left = Rect { x: 1920, y: 0, width: 380, height: 2160 };
+        let v = strut(left, Side::Left, 5760, 2160);
+        assert_eq!((v[0], v[4], v[5]), (2300, 0, 2159));
+        let bottom = Rect { x: 0, y: 1200 - 260, width: 1920, height: 260 };
+        let v = strut(bottom, Side::Bottom, 5760, 2160);
+        assert_eq!((v[3], v[10], v[11]), (2160 - 940, 0, 1919));
+    }
 }

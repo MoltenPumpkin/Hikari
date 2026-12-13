@@ -3,6 +3,7 @@
 mod control;
 mod doctor;
 mod install;
+mod monitors;
 mod style;
 mod talk;
 
@@ -69,6 +70,14 @@ enum Command {
         #[arg(default_value = "next")]
         to: hikari_core::ipc::MoveTarget,
     },
+    /// Monitors and the dashboards on them: list, identify, assign, clear,
+    /// remove, profile, save, name.
+    Monitors {
+        #[command(subcommand)]
+        command: Option<monitors::MonitorsCommand>,
+    },
+    /// List the dashboards that can go on a monitor.
+    Dashboards,
     /// Tell Hikari something, as if said after "Hikari": `hikari say what time is it`.
     Say {
         /// The words.
@@ -188,6 +197,11 @@ fn main() -> Result<()> {
             Command::Hide => control::visibility(&paths, Request::Hide).await,
             Command::Toggle => control::visibility(&paths, Request::Toggle).await,
             Command::Move { to } => control::simple(&paths, Request::MoveHud(to)).await,
+            Command::Monitors { command } => monitors::run(&paths, command).await,
+            Command::Dashboards => {
+                monitors::dashboards(&paths);
+                Ok(())
+            }
             Command::Orb { state, claude, level } => control::orb(&paths, state, claude, level).await,
             Command::Caption { text, heard, claude } => control::caption(&paths, text, heard, claude).await,
             Command::Demo => control::simple(&paths, Request::Demo).await,

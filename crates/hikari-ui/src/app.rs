@@ -1,15 +1,25 @@
-//! The `hikari-shell` application: owns the HUD window and animates it.
+//! The `hikari-shell` application: one window for each dashboard on each
+//! monitor, plus identify cards and toasts, all animated together.
 
 use crate::anim::OrbMotion;
 use crate::clock::{self, ClockText};
 use crate::core_hud::{CoreHud, Link, Model};
+use crate::dashboard::{GridModel, GridView};
 use crate::link::{self, Outbox};
 use crate::meter::Meter;
-use hikari_core::ipc::{Caption, FromShell, Live, Screen, ShellSetup, ToShell, TranscriptLine, VoicePhase, VoiceState};
+use crate::overlay::{self, IdentifyView, ToastView};
+use crate::surface;
+use hikari_core::dashboard::{Layout, Mode, Show};
+use hikari_core::ipc::{
+    Caption, FromShell, IdentifyCard, Live, Screen, ShellSetup, Surface, ToShell, Toast, TranscriptLine, VoicePhase,
+    VoiceState,
+};
+use hikari_display::x11::Rect;
 use iced::widget::canvas::{self, Cache};
 use iced::window::{self, Level, Position};
 use iced::{Element, Length, Point, Size, Subscription, Task, keyboard};
 use jiff::tz::TimeZone;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -24,6 +34,7 @@ pub struct Options {
 /// Standalone mode for development and screenshots: a normal window, no daemon.
 #[derive(Debug, Clone)]
 pub struct Preview {
+    /// Its first surface is shown.
     pub setup: ShellSetup,
     pub size: Size,
     /// A fixed orb state; `None` loops the demo.
@@ -34,6 +45,14 @@ pub struct Preview {
     /// A sample conversation to show.
     pub transcript: Vec<TranscriptLine>,
     pub live: Option<Live>,
+    /// Show an identify card or a toast instead of the dashboard.
+    pub overlay: Option<PreviewOverlay>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PreviewOverlay {
+    Identify(IdentifyCard),
+    Toast(Toast),
 }
 
 #[derive(Debug, Clone)]
@@ -41,23 +60,76 @@ pub enum Message {
     Link(link::Event),
     Tick(Instant),
     Opened(window::Id),
-    RawId(u64),
-    Placed(Result<(), String>),
+    RawId(window::Id, u64),
+    Placed(window::Id, Result<(), String>),
     Closed(window::Id),
     CloseRequested(window::Id),
     Key(keyboard::Event),
     Screenshot(window::Screenshot),
 }
 
+/// What a window shows.
+enum Kind {
+    Surface(Box<Surface>),
+    Identify(IdentifyCard),
+    Toast(Toast),
+}
+
+struct Win {
+    kind: Kind,
+    /// 0 = closed, 1 = fully open.
+    reveal: f32,
+    /// Fading out, then closing.
+    closing: bool,
+    /// Closing only to open again (it moved to another monitor).
+    reopen: bool,
+    /// `window::close` has been sent.
+    close_sent: bool,
+    /// When an identify card or toast goes away.
+    until: Option<Instant>,
+    still: Cache,
+    orb_base: Cache,
+    still_key: Option<(f32, String)>,
+}
+
+impl Win {
+    fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            reveal: 0.0,
+            closing: false,
+            reopen: false,
+            close_sent: false,
+            until: None,
+            still: Cache::new(),
+            orb_base: Cache::new(),
+            still_key: None,
+        }
+    }
+
+    fn key(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Surface(s) => Some(&s.key),
+            _ => None,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.still.clear();
+        self.orb_base.clear();
+    }
+}
+
 pub struct App {
     opts: Options,
     setup: Option<ShellSetup>,
     want_visible: bool,
-    window: Option<window::Id>,
-    /// 0 = closed, 1 = fully open; animates toward `want_visible`.
-    reveal: f32,
+    windows: BTreeMap<window::Id, Win>,
     motion: OrbMotion,
     voice: VoiceState,
+    /// The orb at rest, for dashboards without the voice.
+    rest_motion: OrbMotion,
+    idle_voice: VoiceState,
     caption: Option<Caption>,
     /// The level bars under the orb.
     meter: Meter,
@@ -71,17 +143,6 @@ pub struct App {
     clock: ClockText,
     started: Instant,
     last_tick: Instant,
-    still: Cache,
-    orb_base: Cache,
-    still_key: Option<(f32, String)>,
-    placed_on: Option<Screen>,
-    /// The monitor the window is on (or opening on) this time it is shown.
-    current: Option<Screen>,
-    /// The window is closing only to reopen on another monitor.
-    reopening: bool,
-    /// A monitor asked for by name ("switch monitors"), used until the HUD is
-    /// next hidden.
-    chosen: Option<Screen>,
     screenshot_taken: bool,
 }
 
@@ -94,10 +155,11 @@ impl App {
             link: if opts.preview.is_some() { Link::Preview } else { Link::Connecting },
             want_visible: opts.preview.is_some(),
             setup,
-            window: None,
-            reveal: 0.0,
+            windows: BTreeMap::new(),
             motion: OrbMotion::default(),
             voice: VoiceState::default(),
+            rest_motion: OrbMotion::default(),
+            idle_voice: VoiceState::default(),
             caption: None,
             meter: Meter::default(),
             transcript: opts.preview.as_ref().map(|p| p.transcript.clone()).unwrap_or_default(),
@@ -107,18 +169,15 @@ impl App {
             zone,
             started: now,
             last_tick: now,
-            still: Cache::new(),
-            orb_base: Cache::new(),
-            still_key: None,
-            placed_on: None,
-            current: None,
-            reopening: false,
-            chosen: None,
             screenshot_taken: false,
             opts,
         };
         app.refresh_clock();
-        let task = app.sync_window();
+        let task = match app.opts.preview.as_ref().and_then(|p| p.overlay.clone()) {
+            Some(PreviewOverlay::Identify(card)) => app.open_overlay(Kind::Identify(card), None),
+            Some(PreviewOverlay::Toast(t)) => app.open_overlay(Kind::Toast(t), None),
+            None => app.reconcile(),
+        };
         (app, task)
     }
 
@@ -160,39 +219,80 @@ impl App {
         }
     }
 
-    fn follows_cursor(&self) -> bool {
-        self.setup.as_ref().is_some_and(|s| hikari_display::follows_cursor(&s.ui.monitor))
+    /// Logical pixels to X pixels: winit scales by the desktop's text scale on X11.
+    fn scale(&self) -> f32 {
+        self.setup.as_ref().map_or(1.0, |s| s.session.text_scale.max(0.5) as f32)
     }
 
-    /// The monitor to open on: the one under the mouse pointer when following
-    /// it (X11 only; on Wayland the compositor picks, usually the focused
-    /// output), else the configured one.
-    fn target_screen(&self) -> Option<Screen> {
-        let setup = self.setup.as_ref()?;
-        if let Some(s) = &self.chosen {
-            return Some(s.clone());
-        }
-        if self.opts.preview.is_none() && self.follows_cursor() && self.is_x11() {
-            match hikari_display::x11::screen_under_pointer(&setup.screens) {
-                Ok(Some(s)) => return Some(s),
-                Ok(None) => {}
-                Err(e) => tracing::warn!("{e}"),
-            }
-        }
-        setup.screen.clone()
+    fn compositing(&self) -> bool {
+        self.setup.as_ref().is_some_and(|s| s.session.compositing) && self.opts.preview.is_none()
     }
 
-    /// Open or start closing the window to match `want_visible`.
-    fn sync_window(&mut self) -> Task<Message> {
-        if self.setup.is_none() || !self.want_visible || self.window.is_some() {
+    /// The surfaces that should be on screen now.
+    fn wanted(&self) -> Vec<Surface> {
+        let Some(setup) = &self.setup else { return Vec::new() };
+        let mut v: Vec<Surface> =
+            setup.surfaces.iter().filter(|s| s.dashboard.show == Show::Always || self.want_visible).cloned().collect();
+        if self.opts.preview.is_some() {
+            v.truncate(1);
+        }
+        // While the HUD is open over a monitor, what is docked there steps aside.
+        let covered: Vec<String> = v
+            .iter()
+            .filter(|s| s.dashboard.mode == Mode::Fullscreen && s.dashboard.show == Show::WithHud)
+            .map(|s| s.screen.id.clone())
+            .collect();
+        v.retain(|s| !matches!(s.dashboard.mode, Mode::Sidebar | Mode::Panel) || !covered.contains(&s.screen.id));
+        v
+    }
+
+    /// Open, update and close windows to match the wanted surfaces.
+    fn reconcile(&mut self) -> Task<Message> {
+        if self.setup.is_none() {
             return Task::none();
         }
-        self.current = self.target_screen();
-        let Some(setup) = &self.setup else { return Task::none() };
-        let transparent = setup.session.compositing && self.opts.preview.is_none();
-        let mut settings = window::Settings {
+        let wanted = self.wanted();
+        let mut tasks = Vec::new();
+        for (id, w) in self.windows.iter_mut() {
+            let Kind::Surface(s) = &mut w.kind else { continue };
+            match wanted.iter().find(|d| d.key == s.key) {
+                Some(d) => {
+                    let moved = !surface::same_place(&d.screen, &s.screen)
+                        || (d.dashboard.mode, d.dashboard.edge, d.dashboard.size)
+                            != (s.dashboard.mode, s.dashboard.edge, s.dashboard.size);
+                    if *d != **s {
+                        **s = d.clone();
+                        w.still.clear();
+                        w.orb_base.clear();
+                    }
+                    if moved && !w.reopen {
+                        // Window managers ignore moves of fullscreen windows:
+                        // close it and open it again in the new place.
+                        w.closing = true;
+                        w.reopen = true;
+                        if !w.close_sent {
+                            w.close_sent = true;
+                            tasks.push(window::close(*id));
+                        }
+                    } else if !w.close_sent {
+                        w.closing = false;
+                    }
+                }
+                None => w.closing = true,
+            }
+        }
+        for d in wanted {
+            if !self.windows.values().any(|w| w.key() == Some(d.key.as_str())) {
+                tasks.push(self.open_surface(d));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn base_settings(&self) -> window::Settings {
+        window::Settings {
             decorations: false,
-            transparent,
+            transparent: self.compositing(),
             level: Level::AlwaysOnTop,
             exit_on_close_request: false,
             platform_specific: window::settings::PlatformSpecific {
@@ -200,24 +300,117 @@ impl App {
                 ..Default::default()
             },
             ..window::Settings::default()
-        };
+        }
+    }
+
+    fn logical(&self, r: Rect) -> (Point, Size) {
+        let ts = self.scale();
+        (Point::new(r.x as f32 / ts, r.y as f32 / ts), Size::new(r.width as f32 / ts, r.height as f32 / ts))
+    }
+
+    fn open_surface(&mut self, d: Surface) -> Task<Message> {
+        let mut settings = self.base_settings();
+        let known = d.screen.width_px > 0;
         if let Some(p) = &self.opts.preview {
             settings.decorations = true;
             settings.level = Level::Normal;
             settings.size = p.size;
-        } else if let Some(s) = self.current.as_ref().filter(|_| self.is_x11()) {
-            // Placed exactly with X11 calls once open; this is only a first guess.
-            let ts = setup.session.text_scale.max(0.5) as f32;
-            settings.position = Position::Specific(Point::new(s.x as f32 / ts, s.y as f32 / ts));
-            settings.size = Size::new(s.width_px as f32 / ts, s.height_px as f32 / ts);
         } else {
-            settings.fullscreen = true;
+            let rect = surface::rect(&d.dashboard, &d.screen, self.scale());
+            let (at, size) = self.logical(rect);
+            match d.dashboard.mode {
+                Mode::Fullscreen if !(known && self.is_x11()) => settings.fullscreen = true,
+                Mode::Windowed => {
+                    settings.decorations = true;
+                    settings.level = Level::Normal;
+                    settings.size = size;
+                    settings.position = if known { Position::Specific(at) } else { Position::Centered };
+                }
+                _ => {
+                    settings.size = size;
+                    if known {
+                        settings.position = Position::Specific(at);
+                    }
+                }
+            }
+        }
+        tracing::info!(
+            "opening \"{}\" on {}",
+            d.dashboard.name,
+            if known { &d.screen.connector } else { "the display" }
+        );
+        let (id, open) = window::open(settings);
+        self.windows.insert(id, Win::new(Kind::Surface(Box::new(d))));
+        open.map(Message::Opened)
+    }
+
+    /// An identify card or a toast: override-redirect, so it shows at once
+    /// where it is put. `screen` is where; `None` for the voice's monitor.
+    fn open_overlay(&mut self, kind: Kind, screen: Option<Screen>) -> Task<Message> {
+        let mut settings = self.base_settings();
+        let ts = self.scale();
+        let until = match &kind {
+            Kind::Identify(c) => Instant::now() + Duration::from_secs_f32(c.seconds.max(1.0)),
+            Kind::Toast(t) => Instant::now() + Duration::from_secs_f32(t.seconds.max(1.0)),
+            Kind::Surface(_) => unreachable!("not an overlay"),
+        };
+        if let Some(p) = &self.opts.preview {
+            settings.decorations = true;
+            settings.level = Level::Normal;
+            settings.size = match &kind {
+                Kind::Toast(_) => Size::new(440.0, 118.0),
+                _ => overlay::CARD,
+            };
+            let _ = p;
+        } else {
+            let screen = screen.filter(|s| s.width_px > 0);
+            let rect = screen.as_ref().map(|s| match &kind {
+                Kind::Toast(_) => {
+                    let slot = self
+                        .windows
+                        .values()
+                        .filter(|w| {
+                            matches!(&w.kind, Kind::Toast(t) if t.screen.as_ref().is_none_or(|x| x.id == s.id))
+                                && !w.closing
+                        })
+                        .count();
+                    surface::toast(s, slot, ts)
+                }
+                _ => surface::centered(s, (overlay::CARD.width * ts) as u32, (overlay::CARD.height * ts) as u32),
+            });
+            settings.platform_specific.override_redirect = self.is_x11() && rect.is_some();
+            match rect {
+                Some(r) => {
+                    let (at, size) = self.logical(r);
+                    settings.position = Position::Specific(at);
+                    settings.size = size;
+                }
+                None => {
+                    settings.size = match &kind {
+                        Kind::Toast(_) => Size::new(440.0, 118.0),
+                        _ => overlay::CARD,
+                    };
+                    settings.position = Position::Centered;
+                }
+            }
         }
         let (id, open) = window::open(settings);
-        self.window = Some(id);
-        self.reveal = 0.0;
-        self.still.clear();
-        open.map(Message::Opened)
+        let mut w = Win::new(kind);
+        w.until = Some(until);
+        self.windows.insert(id, w);
+        open.discard()
+    }
+
+    /// The monitor the voice is on, for toasts that name none.
+    fn voice_screen(&self) -> Option<Screen> {
+        let setup = self.setup.as_ref()?;
+        setup
+            .surfaces
+            .iter()
+            .find(|s| s.voice)
+            .map(|s| s.screen.clone())
+            .or_else(|| setup.screens.iter().find(|s| s.primary).cloned())
+            .or_else(|| setup.screens.first().cloned())
     }
 
     fn tell(&self, msg: FromShell) {
@@ -226,26 +419,28 @@ impl App {
         }
     }
 
-    fn hide(&mut self, tell_daemon: bool) {
+    fn hide(&mut self, tell_daemon: bool) -> Task<Message> {
         self.want_visible = false;
-        if tell_daemon && let Some(o) = &self.outbox {
-            o.send(FromShell::Dismissed);
+        if tell_daemon {
+            self.tell(FromShell::Dismissed);
         }
+        self.reconcile()
     }
 
+    /// Put a freshly opened window in its place.
     fn place(&self, id: window::Id) -> Task<Message> {
+        let Some(w) = self.windows.get(&id) else { return Task::none() };
+        let Kind::Surface(s) = &w.kind else { return Task::none() };
         if self.opts.preview.is_some() {
             return window::gain_focus(id);
         }
-        match &self.current {
-            Some(_) if self.is_x11() => {
-                Task::batch([window::raw_id::<Message>(id).map(Message::RawId), window::gain_focus(id)])
-            }
-            None if self.is_x11() => {
-                Task::batch([window::set_mode(id, window::Mode::Fullscreen), window::gain_focus(id)])
-            }
-            // Wayland: the compositor chooses the output (per-output surfaces come in phase 4).
-            _ => Task::batch([window::set_mode(id, window::Mode::Fullscreen), window::gain_focus(id)]),
+        let focus = if s.voice && s.dashboard.mode == Mode::Fullscreen { window::gain_focus(id) } else { Task::none() };
+        if s.screen.width_px > 0 && self.is_x11() {
+            return Task::batch([window::raw_id::<Message>(id).map(move |raw| Message::RawId(id, raw)), focus]);
+        }
+        match s.dashboard.mode {
+            Mode::Fullscreen => Task::batch([window::set_mode(id, window::Mode::Fullscreen), focus]),
+            _ => Task::none(),
         }
     }
 
@@ -268,53 +463,58 @@ impl App {
                 self.last_tick = now;
                 self.tick(dt)
             }
-            Message::Opened(id) => {
-                tracing::info!("HUD window open");
-                self.place(id)
-            }
-            Message::RawId(raw) => {
-                let Some(screen) = self.current.clone() else { return Task::none() };
-                self.placed_on = Some(screen.clone());
-                self.tell(FromShell::OnScreen(Some(screen.id.clone())));
+            Message::Opened(id) => self.place(id),
+            Message::RawId(id, raw) => {
+                let Some(Kind::Surface(s)) = self.windows.get(&id).map(|w| &w.kind) else { return Task::none() };
+                let d = &s.dashboard;
+                let rect = surface::rect(d, &s.screen, self.scale());
+                let screen = s.screen.clone();
+                let side = surface::side(d.edge);
+                let screens = self.setup.as_ref().map(|s| s.screens.clone()).unwrap_or_default();
+                let reserve = d.show == Show::Always && surface::outer_edge(rect, side, &screens);
+                let mode = d.mode;
                 // Placement waits on the window manager, so keep it off the async threads.
-                let place = move || hikari_display::x11::place_fullscreen(raw, &screen);
+                let place = move || match mode {
+                    Mode::Fullscreen => hikari_display::x11::place_fullscreen(raw, &screen),
+                    Mode::Sidebar | Mode::Panel => hikari_display::x11::place_docked(raw, rect, side, reserve),
+                    Mode::Windowed => hikari_display::x11::place_window(raw, rect),
+                };
                 Task::perform(
                     async move { tokio::task::spawn_blocking(place).await.unwrap_or_else(|e| Err(e.to_string())) },
-                    Message::Placed,
+                    move |r| Message::Placed(id, r),
                 )
             }
-            Message::Placed(Err(e)) => {
+            Message::Placed(id, Err(e)) => {
                 tracing::warn!("{e}");
-                if let Some(o) = &self.outbox {
-                    o.send(FromShell::Problem(e));
-                }
-                match self.window {
-                    Some(id) => window::set_mode(id, window::Mode::Fullscreen),
-                    None => Task::none(),
+                self.tell(FromShell::Problem(e));
+                match self.windows.get(&id).map(|w| &w.kind) {
+                    Some(Kind::Surface(s)) if s.dashboard.mode == Mode::Fullscreen => {
+                        window::set_mode(id, window::Mode::Fullscreen)
+                    }
+                    _ => Task::none(),
                 }
             }
-            Message::Placed(Ok(())) => Task::none(),
-            Message::CloseRequested(_) => {
-                self.hide(true);
-                Task::none()
-            }
+            Message::Placed(_, Ok(())) => Task::none(),
+            Message::CloseRequested(id) => match self.windows.get_mut(&id) {
+                Some(w) if !matches!(&w.kind, Kind::Surface(_)) => {
+                    w.closing = true;
+                    Task::none()
+                }
+                Some(_) => self.hide(true),
+                None => Task::none(),
+            },
             Message::Closed(id) => {
-                if self.window == Some(id) {
-                    self.window = None;
-                    self.placed_on = None;
-                    if std::mem::take(&mut self.reopening) {
-                        return self.sync_window();
-                    }
-                    // Hidden: next time, open where the settings say.
-                    self.chosen = None;
-                    self.tell(FromShell::OnScreen(None));
-                    if self.opts.preview.is_some() {
-                        return iced::exit();
-                    }
-                    if self.want_visible {
-                        // Closed by the window manager rather than by us.
-                        self.hide(true);
-                    }
+                let Some(w) = self.windows.remove(&id) else { return Task::none() };
+                if self.opts.preview.is_some() && self.windows.is_empty() {
+                    return iced::exit();
+                }
+                let with_hud = matches!(&w.kind, Kind::Surface(s) if s.dashboard.show == Show::WithHud);
+                if w.reopen {
+                    return self.reconcile();
+                }
+                if with_hud && !w.close_sent && self.want_visible {
+                    // Closed by the window manager rather than by us.
+                    return self.hide(true);
                 }
                 Task::none()
             }
@@ -325,8 +525,7 @@ impl App {
                 if self.opts.preview.is_some() {
                     return iced::exit();
                 }
-                self.hide(true);
-                Task::none()
+                self.hide(true)
             }
             Message::Key(_) => Task::none(),
             Message::Screenshot(shot) => {
@@ -344,36 +543,17 @@ impl App {
     fn on_daemon(&mut self, msg: ToShell) -> Task<Message> {
         match msg {
             ToShell::Setup(setup) => {
-                // When following the pointer, stay put unless our monitor went away.
-                let moved = if hikari_display::follows_cursor(&setup.ui.monitor) {
-                    self.placed_on.as_ref().is_some_and(|p| {
-                        !setup
-                            .screens
-                            .iter()
-                            .any(|s| (s.x, s.y, s.width_px, s.height_px) == (p.x, p.y, p.width_px, p.height_px))
-                    })
-                } else {
-                    self.placed_on.as_ref() != self.chosen.as_ref().or(setup.screen.as_ref())
-                };
                 self.zone = clock::zone(&setup.clock);
                 self.setup = Some(*setup);
-                self.still.clear();
-                self.orb_base.clear();
-                self.refresh_clock();
-                // Window managers ignore moves of fullscreen windows, so a
-                // monitor change closes the window and opens it on the new one.
-                if let Some(id) = self.window
-                    && moved
-                    && self.placed_on.is_some()
-                {
-                    self.reopening = true;
-                    return window::close(id);
+                for w in self.windows.values_mut() {
+                    w.clear();
                 }
-                self.sync_window()
+                self.refresh_clock();
+                self.reconcile()
             }
             ToShell::Visible(v) => {
                 self.want_visible = v;
-                self.sync_window()
+                self.reconcile()
             }
             ToShell::Voice(v) => {
                 self.voice = v;
@@ -383,25 +563,6 @@ impl App {
                 self.caption = c;
                 Task::none()
             }
-            ToShell::MoveTo(screen) => {
-                let here = self.placed_on.as_ref().is_some_and(|p| p.id == screen.id);
-                self.chosen = Some(screen);
-                match self.window {
-                    // Window managers ignore moves of fullscreen windows: reopen there.
-                    Some(id) if !here && self.placed_on.is_some() => {
-                        self.reopening = true;
-                        window::close(id)
-                    }
-                    Some(_) => {
-                        // Still opening: place it on the chosen monitor instead.
-                        if self.placed_on.is_none() {
-                            self.current = self.chosen.clone();
-                        }
-                        Task::none()
-                    }
-                    None => self.sync_window(),
-                }
-            }
             ToShell::Transcript(lines) => {
                 self.transcript = lines;
                 Task::none()
@@ -409,6 +570,26 @@ impl App {
             ToShell::Live(live) => {
                 self.live = live;
                 Task::none()
+            }
+            ToShell::Identify(cards) => {
+                for w in self.windows.values_mut() {
+                    if matches!(w.kind, Kind::Identify(_)) {
+                        w.closing = true;
+                    }
+                }
+                let tasks: Vec<_> = cards
+                    .into_iter()
+                    .map(|c| {
+                        let screen = c.screen.clone();
+                        self.open_overlay(Kind::Identify(c), Some(screen))
+                    })
+                    .collect();
+                Task::batch(tasks)
+            }
+            ToShell::Toast(t) => {
+                tracing::info!("toast: {}: {}", t.title, t.body);
+                let screen = t.screen.clone().or_else(|| self.voice_screen());
+                self.open_overlay(Kind::Toast(t), screen)
             }
             ToShell::Quit => iced::exit(),
         }
@@ -422,59 +603,72 @@ impl App {
         // The bars show the microphone only: while Hikari speaks they rest.
         let heard = if self.voice.phase == VoicePhase::Listening { self.voice.level } else { 0.0 };
         self.meter.update(heard, dt);
+        let settled = self.motion.settled(&self.voice);
+        let now = Instant::now();
+        let theme_id = self.setup.as_ref().map(|s| s.theme.id.clone()).unwrap_or_default();
 
-        let target = if self.want_visible { 1.0 } else { 0.0 };
-        let speed = match (reduced, self.want_visible) {
-            (true, _) => 1.0 / 0.15,
-            (false, true) => 1.0 / 1.1,
-            (false, false) => 1.0 / 0.28,
-        };
-        self.reveal = if self.reveal < target {
-            (self.reveal + dt * speed).min(target)
-        } else {
-            (self.reveal - dt * speed).max(target)
-        };
-        // The still layer only changes while the HUD opens or closes.
-        let key = (self.reveal, self.setup.as_ref().map(|s| s.theme.id.clone()).unwrap_or_default());
-        if self.still_key.as_ref() != Some(&key) {
-            self.still.clear();
-            self.orb_base.clear();
-            self.still_key = Some(key);
-        }
-        if !self.orb_still() {
-            self.orb_base.clear();
+        let mut tasks = Vec::new();
+        for (id, w) in self.windows.iter_mut() {
+            if w.until.is_some_and(|t| now >= t) && self.opts.preview.is_none() {
+                w.closing = true;
+            }
+            let target = if w.closing { 0.0 } else { 1.0 };
+            let open_time = match &w.kind {
+                Kind::Surface(s) if s.dashboard.mode == Mode::Fullscreen => 1.1,
+                Kind::Surface(_) => 0.5,
+                _ => 0.25,
+            };
+            let speed = match (reduced, w.closing) {
+                (true, _) => 1.0 / 0.15,
+                (false, false) => 1.0 / open_time,
+                (false, true) => 1.0 / 0.28,
+            };
+            w.reveal = if w.reveal < target {
+                (w.reveal + dt * speed).min(target)
+            } else {
+                (w.reveal - dt * speed).max(target)
+            };
+            // The still layers only change while a window opens or closes.
+            let theme = match &w.kind {
+                Kind::Surface(s) => s.theme.as_ref().map_or(theme_id.clone(), |t| t.id.clone()),
+                _ => theme_id.clone(),
+            };
+            let key = (w.reveal, theme);
+            if w.still_key.as_ref() != Some(&key) {
+                w.clear();
+                w.still_key = Some(key);
+            }
+            if !(w.reveal >= 1.0 && settled) {
+                w.orb_base.clear();
+            }
+            if w.closing && w.reveal <= 0.0 && !w.close_sent {
+                w.close_sent = true;
+                tasks.push(window::close(*id));
+            }
         }
 
-        if let (Some(id), Some(p)) = (self.window, &self.opts.preview)
+        if let Some(p) = &self.opts.preview
             && let Some((_, at)) = &p.screenshot
             && !self.screenshot_taken
             && self.started.elapsed().as_secs_f32() >= *at
+            && let Some(id) = self.windows.keys().next().copied()
         {
             self.screenshot_taken = true;
-            return window::screenshot(id).map(Message::Screenshot);
+            tasks.push(window::screenshot(id).map(Message::Screenshot));
         }
-
-        if !self.want_visible
-            && self.reveal <= 0.0
-            && let Some(id) = self.window
-        {
-            return window::close(id);
-        }
-        Task::none()
-    }
-
-    /// The orb's base layer only changes while it is active or animating in.
-    fn orb_still(&self) -> bool {
-        self.reveal >= 1.0 && self.motion.settled(&self.voice)
+        Task::batch(tasks)
     }
 
     /// Frames per second right now: fast while anything is moving, slow when only
     /// the idle micro-motion runs, slower still on battery or with reduced motion.
     fn frame_interval(&self) -> Option<Duration> {
         let setup = self.setup.as_ref()?;
-        self.window?;
+        if self.windows.is_empty() {
+            return None;
+        }
         let ui = &setup.ui;
-        let transitioning = (self.reveal - if self.want_visible { 1.0 } else { 0.0 }).abs() > 1e-3;
+        let transitioning = self.windows.values().any(|w| (w.reveal - if w.closing { 0.0 } else { 1.0 }).abs() > 1e-3);
+        let overlays = self.windows.values().any(|w| w.until.is_some());
         let demo_loop = self.opts.preview.as_ref().is_some_and(|p| p.voice.is_none());
         let busy = transitioning
             || !self.motion.settled(&self.voice)
@@ -483,6 +677,9 @@ impl App {
             || demo_loop;
         let fps = if busy {
             ui.active_fps
+        } else if overlays {
+            // Only waiting for a card or toast to expire.
+            4
         } else if ui.reduced_motion {
             if ui.clock_seconds { 4 } else { 1 }
         } else if setup.on_battery {
@@ -508,27 +705,84 @@ impl App {
         Subscription::batch(subs)
     }
 
-    pub fn view(&self, _id: window::Id) -> Element<'_, Message> {
-        let Some(setup) = &self.setup else { return iced::widget::Space::new().into() };
-        let model = Model {
-            setup,
-            screen: self.current.as_ref().or(setup.screen.as_ref()),
-            clock: &self.clock,
-            motion: &self.motion,
-            voice: &self.voice,
-            caption: self.caption.as_ref(),
-            bars: self.meter.bars(),
-            transcript: &self.transcript,
-            live: self.live.as_ref(),
-            reveal: self.reveal,
-            time: self.started.elapsed().as_secs_f32(),
-            link: self.link,
-            orb_still: self.orb_still(),
+    /// How opaque a window's background is.
+    fn glass(&self, theme: &hikari_core::theme::Theme, reveal: f32) -> f32 {
+        let Some(setup) = &self.setup else { return 1.0 };
+        if !self.compositing() {
+            return 1.0;
+        }
+        setup.ui.opacity.unwrap_or(theme.glass_opacity) * crate::anim::ease_out_cubic(reveal * 1.6)
+    }
+
+    pub fn view(&self, id: window::Id) -> Element<'_, Message> {
+        let (Some(setup), Some(w)) = (&self.setup, self.windows.get(&id)) else {
+            return iced::widget::Space::new().into();
         };
-        canvas(CoreHud { model, still: &self.still, orb_base: &self.orb_base })
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        match &w.kind {
+            Kind::Surface(s) => {
+                let theme = s.theme.as_ref().unwrap_or(&setup.theme);
+                let background = self.glass(theme, w.reveal);
+                // Elsewhere than the voice, the orb rests and the words stay away.
+                let voiced = s.voice || self.opts.preview.is_some();
+                let (motion, voice, caption, bars, live) = if voiced {
+                    (&self.motion, &self.voice, self.caption.as_ref(), self.meter.bars(), self.live.as_ref())
+                } else {
+                    (&self.rest_motion, &self.idle_voice, None, &[][..], None)
+                };
+                if s.dashboard.layout == Layout::Core {
+                    let model = Model {
+                        setup,
+                        theme,
+                        background,
+                        screen: (s.screen.width_px > 0).then_some(&s.screen),
+                        clock: &self.clock,
+                        motion,
+                        voice,
+                        caption,
+                        bars,
+                        transcript: &self.transcript,
+                        live,
+                        reveal: w.reveal,
+                        time: self.started.elapsed().as_secs_f32(),
+                        link: self.link,
+                        orb_still: w.reveal >= 1.0 && motion.settled(voice),
+                    };
+                    fill(CoreHud { model, still: &w.still, orb_base: &w.orb_base })
+                } else {
+                    let model = GridModel {
+                        setup,
+                        theme,
+                        dashboard: &s.dashboard,
+                        screen: &s.screen,
+                        clock: &self.clock,
+                        motion: &self.motion,
+                        voice: &self.voice,
+                        voiced,
+                        caption: if voiced { self.caption.as_ref() } else { None },
+                        bars: self.meter.bars(),
+                        transcript: &self.transcript,
+                        live: self.live.as_ref(),
+                        reveal: w.reveal,
+                        time: self.started.elapsed().as_secs_f32(),
+                        link: self.link,
+                        background,
+                    };
+                    fill(GridView { model, still: &w.still })
+                }
+            }
+            Kind::Identify(card) => fill(IdentifyView {
+                card,
+                theme: &setup.theme,
+                reveal: w.reveal,
+                background: self.glass(&setup.theme, 1.0),
+            }),
+            Kind::Toast(toast) => fill(ToastView {
+                toast,
+                theme: &setup.theme,
+                reveal: w.reveal,
+                background: self.glass(&setup.theme, 1.0),
+            }),
+        }
     }
 
     pub fn style(&self, _theme: &iced::Theme) -> iced::theme::Style {
@@ -536,20 +790,23 @@ impl App {
             return iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: iced::Color::WHITE };
         };
         let th = &setup.theme;
-        let glass = setup.ui.opacity.unwrap_or(th.glass_opacity);
-        let translucent = setup.session.compositing && self.opts.preview.is_none();
-        let alpha = if translucent { glass * crate::anim::ease_out_cubic(self.reveal * 1.6) } else { 1.0 };
-        iced::theme::Style {
-            background_color: crate::hud::color(th.colors.background, alpha),
-            text_color: crate::hud::color(th.colors.text, 1.0),
-        }
+        // Each window paints its own glass; without a compositor the window is opaque.
+        let background =
+            if self.compositing() { iced::Color::TRANSPARENT } else { crate::hud::color(th.colors.background, 1.0) };
+        iced::theme::Style { background_color: background, text_color: crate::hud::color(th.colors.text, 1.0) }
     }
 
-    pub fn title(&self, _id: window::Id) -> String {
-        "Hikari".into()
+    pub fn title(&self, id: window::Id) -> String {
+        match self.windows.get(&id).map(|w| &w.kind) {
+            Some(Kind::Surface(s)) if s.dashboard.layout != Layout::Core => format!("Hikari · {}", s.dashboard.name),
+            Some(Kind::Identify(c)) => format!("Hikari · monitor {}", c.number),
+            Some(Kind::Toast(_)) => "Hikari · notice".into(),
+            _ => "Hikari".into(),
+        }
     }
 }
 
-fn canvas<'a>(program: CoreHud<'a>) -> iced::widget::Canvas<CoreHud<'a>, Message> {
-    canvas::Canvas::new(program)
+/// A canvas filling its window.
+fn fill<'a, P: canvas::Program<Message> + 'a>(program: P) -> Element<'a, Message> {
+    canvas::Canvas::new(program).width(Length::Fill).height(Length::Fill).into()
 }

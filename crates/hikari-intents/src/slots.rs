@@ -40,7 +40,9 @@ impl SlotKind {
             "unit" => Self::Unit,
             "place" | "city" | "timezone" => Self::Place,
             "expr" | "expression" | "math" => Self::Expr,
-            "app" | "theme" | "process" | "device" => Self::Name(name.to_string()),
+            "app" | "theme" | "process" | "device" | "dashboard" | "monitor" | "profile" => {
+                Self::Name(name.to_string())
+            }
             _ => return None,
         })
     }

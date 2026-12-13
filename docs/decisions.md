@@ -14,3 +14,5 @@ Answers to open questions, recorded so later phases follow them.
 | Calendar | None. Calendar widgets and commands are left out unless a source is configured later. |
 | Display scale | Cinnamon/GNOME text scaling is kept separate from UI scale. Hikari's HUD follows both: UI scale for layout, text size for type. |
 | License | MIT OR Apache-2.0. |
+| Dashboards and monitors | The daemon decides every surface (which dashboard on which monitor, and which one has the voice); the shell only opens, places and draws windows. Monitors are keyed by EDID id; a profile applies to the exact set of monitors it lists, or else to a bigger set that includes the ones connected, with the missing monitors' dashboards moved. Voice and CLI changes edit the profile in use and save `monitors.toml` straight away. |
+| Wayland multi-monitor | Deferred: the user is on X11. Until layer-shell support lands, Wayland shows only the dashboard with the voice, on the output the compositor picks. |

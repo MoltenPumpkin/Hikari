@@ -3,11 +3,15 @@
 
 use clap::Parser;
 use hikari_core::config::Config;
-use hikari_core::ipc::{Caption, CaptionKind, ClockFacts, SessionFacts, ShellSetup, Speaker, VoicePhase, VoiceState};
+use hikari_core::dashboard::Dashboards;
+use hikari_core::ipc::{
+    Caption, CaptionKind, ClockFacts, IdentifyCard, Screen, SessionFacts, ShellSetup, Speaker, Surface, Toast,
+    VoicePhase, VoiceState,
+};
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
 use hikari_core::theme::Themes;
-use hikari_ui::app::{App, Options, Preview};
+use hikari_ui::app::{App, Options, Preview, PreviewOverlay};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -37,6 +41,12 @@ struct Args {
     /// Preview: fill the transcript and suggestions with a sample conversation.
     #[arg(long, requires = "preview")]
     conversation: bool,
+    /// Preview: the dashboard to show (see `hikari dashboards`).
+    #[arg(long, requires = "preview", default_value = "main-hud")]
+    dashboard: String,
+    /// Preview: show an identify card or a toast instead.
+    #[arg(long, requires = "preview", value_parser = ["identify", "toast"])]
+    overlay: Option<String>,
     /// Preview: save a PNG of the window, then exit.
     #[arg(long, requires = "preview", value_name = "FILE")]
     screenshot: Option<PathBuf>,
@@ -53,15 +63,48 @@ fn parse_size(s: &str) -> Result<(f32, f32), String> {
     Ok((w.trim().parse().map_err(|_| "bad width")?, h.trim().parse().map_err(|_| "bad height")?))
 }
 
-fn preview_setup(paths: &Paths, theme: Option<&str>) -> ShellSetup {
+fn preview_setup(paths: &Paths, theme: Option<&str>, dashboard: &str, size: (f32, f32)) -> anyhow::Result<ShellSetup> {
     let config = Config::load(&paths.config_file()).config;
     let themes = Themes::load(&paths.themes());
     let profile: SystemProfile =
         std::fs::read_to_string(paths.profile_cache()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
     let theme = themes.get_or_default(theme.unwrap_or(&config.ui.theme)).clone();
-    ShellSetup {
+    let dashboards = Dashboards::load(&paths.dashboards());
+    let dashboard = dashboards.find(dashboard).cloned().ok_or_else(|| {
+        let ids: Vec<&str> = dashboards.all().map(|d| d.id.as_str()).collect();
+        anyhow::anyhow!("no dashboard called `{dashboard}`; there are {}", ids.join(", "))
+    })?;
+    // The monitor it would be on: the primary one from the last detection, at the preview's size.
+    let mut screen = profile
+        .monitors
+        .iter()
+        .filter(|m| m.enabled)
+        .max_by_key(|m| m.primary)
+        .map(hikari_display::screen)
+        .unwrap_or_else(|| Screen {
+            id: "preview".into(),
+            connector: "PREVIEW".into(),
+            label: "Preview".into(),
+            internal: false,
+            primary: true,
+            x: 0,
+            y: 0,
+            width_px: 0,
+            height_px: 0,
+            scale: 1.0,
+            refresh_mhz: 60_000,
+        });
+    (screen.width_px, screen.height_px) = (size.0 as u32, size.1 as u32);
+    let surface = Surface {
+        key: Surface::key_for(&screen.id, &dashboard.id),
+        theme: themes.get(&dashboard.theme).cloned(),
+        screen,
+        dashboard,
+        voice: true,
+    };
+    Ok(ShellSetup {
         theme,
-        screen: None,
+        surfaces: vec![surface],
         screens: Vec::new(),
         session: SessionFacts {
             display_server: profile.session.display_server.to_string(),
@@ -77,6 +120,26 @@ fn preview_setup(paths: &Paths, theme: Option<&str>) -> ShellSetup {
         user_name: profile.user.display_name.clone(),
         on_battery: false,
         ui: config.ui,
+    })
+}
+
+fn sample_overlay(kind: &str, setup: &ShellSetup) -> PreviewOverlay {
+    let screen = setup.surfaces[0].screen.clone();
+    match kind {
+        "identify" => PreviewOverlay::Identify(IdentifyCard {
+            number: 2,
+            aliases: vec!["2".into(), "right".into(), "external".into(), "primary".into()],
+            dashboards: vec![setup.surfaces[0].dashboard.name.clone()],
+            seconds: 6.0,
+            screen,
+        }),
+        _ => PreviewOverlay::Toast(Toast {
+            title: "New monitor: Samsung TV".into(),
+            body: "This is monitor 3, the Samsung TV. Say \"put the minimal clock on monitor 3\", or \"identify monitors\".".into(),
+            screen: None,
+            seconds: 10.0,
+            warning: false,
+        }),
     }
 }
 
@@ -88,10 +151,12 @@ fn main() -> anyhow::Result<()> {
     let opts = if args.preview {
         let speaker = if args.claude { Speaker::Claude } else { Speaker::Hikari };
         let kind = if args.state == Some(VoicePhase::Speaking) { CaptionKind::Said } else { CaptionKind::Heard };
+        let setup = preview_setup(&paths, args.theme.as_deref(), &args.dashboard, args.size)?;
         Options {
             socket: None,
             preview: Some(Preview {
-                setup: preview_setup(&paths, args.theme.as_deref()),
+                overlay: args.overlay.as_deref().map(|k| sample_overlay(k, &setup)),
+                setup,
                 size: iced::Size::new(args.size.0, args.size.1),
                 voice: args.state.map(|phase| VoiceState { phase, speaker, level: 0.0 }),
                 caption: args.caption.map(|text| Caption { text, kind, speaker }),

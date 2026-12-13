@@ -289,11 +289,12 @@ impl Conversation {
     }
 
     fn context(daemon: &Daemon) -> Context {
-        let inner = daemon.lock();
-        Context {
-            profile: Arc::new(inner.profile.clone()),
-            themes: inner.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect(),
-        }
+        crate::layout::context(&daemon.lock())
+    }
+
+    /// Tell the commands about monitors, dashboards and themes after a change.
+    pub fn refresh_context(&self, daemon: &Daemon) {
+        self.commands.set_context(Self::context(daemon));
     }
 
     /// Work out and carry out a reply to `text`.
@@ -423,6 +424,13 @@ impl Conversation {
                         out.failed = true;
                     }
                 }
+                Effect::Monitors(action) => match daemon.monitors_spoken(action.clone()) {
+                    Ok(said) => out.say.push(said),
+                    Err(e) => {
+                        out.say.push(e);
+                        out.failed = true;
+                    }
+                },
                 Effect::SetTheme(id) => {
                     if let hikari_core::ipc::Reply::Failed(f) =
                         daemon.handle_now(hikari_core::ipc::Request::SetTheme { id: id.clone(), persist: true })

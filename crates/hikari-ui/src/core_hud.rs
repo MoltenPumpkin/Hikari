@@ -26,6 +26,10 @@ pub enum Link {
 /// Everything one frame needs.
 pub struct Model<'a> {
     pub setup: &'a ShellSetup,
+    /// The dashboard's theme, or the HUD's.
+    pub theme: &'a hikari_core::theme::Theme,
+    /// How opaque the window's background is, 0..1.
+    pub background: f32,
     /// The monitor the HUD is on.
     pub screen: Option<&'a Screen>,
     pub clock: &'a ClockText,
@@ -59,10 +63,12 @@ impl<Message> canvas::Program<Message> for CoreHud<'_> {
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
         let layout = Layout::new(bounds.size(), self.model.setup);
+        let mut back = Frame::new(renderer, bounds.size());
+        crate::hud::background(&mut back, bounds.size(), self.model.theme, self.model.background);
         let still = self.still.draw(renderer, bounds.size(), |f| draw_still(f, &self.model, &layout));
         let t0 = std::time::Instant::now();
         let orb = orb_frame(&self.model, &layout);
-        let mut layers = vec![still];
+        let mut layers = vec![back.into_geometry(), still];
         if self.model.orb_still {
             layers.push(self.orb_base.draw(renderer, bounds.size(), |f| orb::draw_base(f, &orb)));
         }
@@ -126,7 +132,7 @@ fn orb_frame<'a>(m: &'a Model<'_>, l: &Layout) -> orb::OrbFrame<'a> {
         center: l.center,
         radius: l.orb_r,
         unit: l.u,
-        theme: &m.setup.theme,
+        theme: m.theme,
         motion: m.motion,
         time: m.time,
         reveal: ease_out_cubic(m.reveal),
@@ -135,7 +141,7 @@ fn orb_frame<'a>(m: &'a Model<'_>, l: &Layout) -> orb::OrbFrame<'a> {
 }
 
 fn draw_still(f: &mut Frame, m: &Model<'_>, l: &Layout) {
-    let th = &m.setup.theme;
+    let th = &m.theme;
     let c = &th.colors;
     let u = l.u;
     let a = ease_out_cubic(m.reveal);
@@ -212,7 +218,7 @@ fn draw_still(f: &mut Frame, m: &Model<'_>, l: &Layout) {
 }
 
 fn draw_live(f: &mut Frame, m: &Model<'_>, l: &Layout) {
-    let th = &m.setup.theme;
+    let th = &m.theme;
     let c = &th.colors;
     let u = l.u;
     let a = ease_out_cubic(m.reveal);
@@ -367,7 +373,7 @@ const PANEL_W: f32 = 400.0;
 
 /// The panels' header: a spaced label over a rule, with an optional note on the right.
 fn panel_header(f: &mut Frame, m: &Model<'_>, l: &Layout, x: f32, title: &str, note: &str, alpha: f32) -> f32 {
-    let th = &m.setup.theme;
+    let th = &m.theme;
     let c = &th.colors;
     let u = l.u;
     let y = l.center.y - 250.0 * u;
@@ -384,7 +390,7 @@ fn panel_header(f: &mut Frame, m: &Model<'_>, l: &Layout, x: f32, title: &str, n
 /// Left: what was said, newest at the bottom, with the words being spoken now
 /// below it.
 fn draw_transcript(f: &mut Frame, m: &Model<'_>, l: &Layout, fade: f32) {
-    let th = &m.setup.theme;
+    let th = &m.theme;
     let c = &th.colors;
     let u = l.u;
     let sans = th.fonts.sans.as_str();
@@ -465,7 +471,7 @@ fn draw_transcript(f: &mut Frame, m: &Model<'_>, l: &Layout, fade: f32) {
 /// Right: commands that what is being said may be heading for, while speaking.
 fn draw_suggestions(f: &mut Frame, m: &Model<'_>, l: &Layout, fade: f32) {
     let Some(live) = m.live.filter(|l| !l.suggestions.is_empty()) else { return };
-    let th = &m.setup.theme;
+    let th = &m.theme;
     let c = &th.colors;
     let u = l.u;
     let sans = th.fonts.sans.as_str();
@@ -505,7 +511,7 @@ fn draw_suggestions(f: &mut Frame, m: &Model<'_>, l: &Layout, fade: f32) {
 }
 
 /// The words and colour under the orb.
-fn state_label(v: &VoiceState, th: &hikari_core::theme::Theme) -> (String, Rgba) {
+pub fn state_label(v: &VoiceState, th: &hikari_core::theme::Theme) -> (String, Rgba) {
     let c = &th.colors;
     let (word, tone) = match v.phase {
         VoicePhase::Idle => ("STANDING BY", c.text_dim),

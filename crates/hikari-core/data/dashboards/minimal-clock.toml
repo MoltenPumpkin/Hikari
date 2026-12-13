@@ -1,0 +1,19 @@
+# A large clock and the date, nothing else. Good for a second screen.
+name = "Minimal clock"
+mode = "fullscreen"
+grid = [12, 8]
+
+[[widgets]]
+kind = "clock"
+at = [2, 2]
+size = [8, 3]
+
+[[widgets]]
+kind = "date"
+at = [3, 5]
+size = [6, 1]
+
+[[widgets]]
+kind = "day"
+at = [3, 6]
+size = [6, 1]
