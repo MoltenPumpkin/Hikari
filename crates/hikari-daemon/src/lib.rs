@@ -138,7 +138,7 @@ pub async fn run(opts: Options, profile: Option<SystemProfile>) -> anyhow::Resul
         let _ = tokio::time::timeout(Duration::from_secs(4), v).await;
     }
     // Leave the music as it was.
-    let _ = tokio::time::timeout(Duration::from_secs(3), daemon.unduck_now()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), daemon.unduck_over(Duration::ZERO)).await;
     let _ = server.await;
     let _ = std::fs::remove_file(opts.paths.socket());
     Ok(())

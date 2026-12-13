@@ -157,24 +157,36 @@ async fn music_on_a_real_sound_server() {
             .to_string();
     pactl(&["set-sink-input-volume", &index, "100%"]);
     let mut lowest = 1.0f32;
-    let mut last = None;
+    let mut last: Option<f32> = None;
     let mut answered = false;
-    for _ in 0..150 {
+    // Every change fades: no two readings close together far apart.
+    let mut biggest_jump = 0.0f32;
+    let mut seen = Vec::new();
+    for _ in 0..750 {
         if let Some(v) = tone_volume() {
             lowest = lowest.min(v);
+            if let Some(l) = last {
+                biggest_jump = biggest_jump.max((v - l).abs());
+            }
+            if seen.last() != Some(&v) {
+                seen.push(v);
+            }
             last = Some(v);
         }
         if read_log().contains(r#""type":"speak""#) {
             answered = true;
         }
-        if answered && lowest < 0.2 && last.is_some_and(|v| v > 0.95) {
+        if answered && lowest < 0.45 && last.is_some_and(|v| v > 0.95) {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(answered, "{}", read_log());
-    assert!(lowest < 0.2, "not turned down enough (lowest {lowest})");
+    assert!(lowest < 0.45 && lowest > 0.3, "turned down to {lowest}, not 0.4");
     assert!(last.is_some_and(|v| v > 0.95), "never turned back up ({last:?}); log:\n{}", read_log());
+    assert!(biggest_jump < 0.3, "jumped by {biggest_jump}: {seen:?}");
+    assert!(seen.len() > 10, "too few steps to be a fade: {seen:?}");
+    eprintln!("volumes seen: {seen:?}");
 
     // With the music on, listening without the wake word stopped.
     let attend: Vec<String> =

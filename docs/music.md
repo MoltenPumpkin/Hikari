@@ -30,6 +30,10 @@ socket can as easily have speakers plugged into it, so Hikari doesn't guess.
 | After a request Hikari doesn't keep listening: the gate shuts at once. Say "Hikari" again for the next one | So the music isn't taken for another request |
 | A request that starts music ("play…", "next song") counts as music at once, before any player says so | So Hikari doesn't start listening openly while the song begins |
 
+Every change fades over `voice.duck_fade_ms` (400 ms) rather than jumping,
+evenly to the ear; if Hikari needs the music down again partway through a
+fade back up, it turns round from wherever it got to.
+
 Only a question (a confirmation, or a bare "Hikari" answered with "Yes?")
 keeps the gate open for your answer. Hikari only turns
 down the streams playing at that moment and only puts back a volume nobody has

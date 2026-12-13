@@ -15,6 +15,7 @@ use crate::sound_server;
 use crate::state::Daemon;
 use hikari_core::ipc::{Media, MediaLevels, MusicGuard, ToShell};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// How loud (0 to 1, as from `engine::level`) the speakers must be to count as playing.
@@ -179,7 +180,7 @@ impl Daemon {
     pub async fn music_tick(self: &Arc<Self>) {
         let enabled = self.lock().config.voice.enabled;
         if !enabled {
-            self.unduck_now().await;
+            self.unduck_over(Duration::ZERO).await;
             return;
         }
         let snapshot = self.talk.commands.media_snapshot().await;
@@ -341,9 +342,10 @@ impl Daemon {
             self.show_gate(&mut inner, listening);
             r#gen
         };
+        let wanted = WANTED.fetch_add(1, Ordering::SeqCst) + 1;
         let me = self.clone();
         tokio::spawn(async move {
-            me.apply_duck().await;
+            me.apply_duck(wanted).await;
             // Never leave it down for long.
             tokio::time::sleep(DUCK_AT_MOST).await;
             if me.lock().music.duck_gen == r#gen {
@@ -363,24 +365,25 @@ impl Daemon {
 
     /// Bring the music to the share asked for: turn the streams down (or
     /// pause the players) the first time, after that only change how far.
-    async fn apply_duck(self: &Arc<Self>) {
+    async fn apply_duck(self: &Arc<Self>, wanted: u64) {
         let _one = DUCKING.lock().await;
-        let (share, ducked) = {
+        let (share, ducked, over) = {
             let inner = self.lock();
             if inner.music.duck_since.is_none() {
                 // Brought back up meanwhile.
                 return;
             }
-            (inner.music.duck_share, inner.music.ducked.clone())
+            let over = Duration::from_millis(u64::from(inner.config.voice.duck_fade_ms));
+            (inner.music.duck_share, inner.music.ducked.clone(), over)
         };
         let ducked = match ducked {
             None if share >= 0.99 => return,
-            None => match if share <= 0.01 { None } else { duck_streams(share).await } {
+            None => match if share <= 0.01 { None } else { duck_streams(share, over, wanted).await } {
                 Some(d) => d,
                 // No mixer to turn down (or asked to pause): pause the players.
                 None => Ducked::Paused(self.talk.commands.pause_players().await),
             },
-            Some(Ducked::Volumes(list)) => Ducked::Volumes(restep(list, share).await),
+            Some(Ducked::Volumes(list)) => Ducked::Volumes(restep(list, share, over, wanted).await),
             Some(paused) => paused,
         };
         tracing::debug!("music down: {ducked:?}");
@@ -415,8 +418,22 @@ impl Daemon {
         });
     }
 
-    /// Put the music back as it was.
+    /// Put the music back as it was, fading it up.
     pub async fn unduck_now(self: &Arc<Self>) {
+        let over = Duration::from_millis(u64::from(self.lock().config.voice.duck_fade_ms));
+        self.unduck_over(over).await;
+    }
+
+    /// Put the music back as it was, taking `over` to do it. If Hikari wants
+    /// it down again meanwhile, the fade stops where it got to.
+    pub async fn unduck_over(self: &Arc<Self>, over: Duration) {
+        {
+            let inner = self.lock();
+            if inner.music.ducked.is_none() && inner.music.duck_since.is_none() {
+                return;
+            }
+        }
+        let wanted = WANTED.fetch_add(1, Ordering::SeqCst) + 1;
         let _one = DUCKING.lock().await;
         let ducked = {
             let mut inner = self.lock();
@@ -429,12 +446,23 @@ impl Daemon {
         match ducked {
             Some(Ducked::Volumes(list)) => {
                 let now = sound_server::streams().await.unwrap_or_default();
-                for (index, before, set) in list {
-                    // Only if nobody changed it meanwhile.
-                    if now.iter().any(|s| s.index == index && untouched(&s.volume, &set))
-                        && let Err(e) = sound_server::set_volume(index, &before).await
-                    {
-                        tracing::debug!("couldn't turn stream {index} back up: {e}");
+                // Only those nobody changed meanwhile.
+                let list: Vec<_> = list
+                    .into_iter()
+                    .filter(|(index, _, set)| now.iter().any(|s| s.index == *index && untouched(&s.volume, set)))
+                    .collect();
+                let moves: Vec<_> = list.iter().map(|(i, before, set)| (*i, set.clone(), before.clone())).collect();
+                let (reached, cut_short) = fade(&moves, over, wanted).await;
+                if cut_short {
+                    // Wanted down again: it carries on from where it got to.
+                    let left: Vec<_> = list
+                        .into_iter()
+                        .zip(reached)
+                        .filter_map(|((index, before, _), at)| at.map(|at| (index, before, at)))
+                        .filter(|(_, before, at)| before != at)
+                        .collect();
+                    if !left.is_empty() {
+                        self.lock().music.ducked = Some(Ducked::Volumes(left));
                     }
                 }
             }
@@ -447,31 +475,100 @@ impl Daemon {
 /// One change to the music's volume at a time.
 static DUCKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Move streams already turned down to `share` of their volume before,
-/// leaving any whose volume someone else changed meanwhile.
-async fn restep(list: Vec<(u32, Vec<u32>, Vec<u32>)>, share: f32) -> Vec<(u32, Vec<u32>, Vec<u32>)> {
-    let now = sound_server::streams().await.unwrap_or_default();
-    let mut out = Vec::with_capacity(list.len());
-    for (index, before, set) in list {
-        let want = scaled(&before, share);
-        let ours = now.iter().any(|s| s.index == index && untouched(&s.volume, &set));
-        if ours && want != set {
-            match sound_server::set_volume(index, &want).await {
-                Ok(()) => {
-                    out.push((index, before, want));
-                    continue;
-                }
-                Err(e) => tracing::debug!("couldn't move stream {index}: {e}"),
+/// Bumped by every request to move the music: a fade under way for an older
+/// one stops where it is, and the newer one carries on from there.
+static WANTED: AtomicU64 = AtomicU64::new(0);
+
+/// How often a fade sets the volume: smooth to the ear, without keeping the
+/// sound server busy.
+const FADE_STEP: Duration = Duration::from_millis(30);
+
+/// A volume part of the way (`t`, 0 to 1) from `from` to `to`, eased at both
+/// ends and even to the ear: the mixer's value is followed on a log scale,
+/// except to or from silence.
+pub fn between(from: &[u32], to: &[u32], t: f32) -> Vec<u32> {
+    let t = t.clamp(0.0, 1.0);
+    let e = t * t * (3.0 - 2.0 * t);
+    from.iter()
+        .zip(to)
+        .map(|(&a, &b)| {
+            if a == b || e >= 1.0 {
+                return b;
             }
-        }
-        out.push((index, before, set));
-    }
-    out
+            let (fa, fb) = (a as f32, b as f32);
+            let v = if a < 64 || b < 64 { fa + (fb - fa) * e } else { fa * (fb / fa).powf(e) };
+            v.round() as u32
+        })
+        .collect()
 }
 
-/// Turn every playing stream down to `share`; `None` if there is nothing to
-/// turn down this way.
-async fn duck_streams(share: f32) -> Option<Ducked> {
+/// Fade streams together, each `(index, from, to)`, over `over`. Returns
+/// where each got to (`None` if it couldn't be set: it has gone), and whether
+/// a newer request than `wanted` cut the fade short.
+async fn fade(moves: &[(u32, Vec<u32>, Vec<u32>)], over: Duration, wanted: u64) -> (Vec<Option<Vec<u32>>>, bool) {
+    let mut at: Vec<Option<Vec<u32>>> = moves.iter().map(|(_, from, _)| Some(from.clone())).collect();
+    let steps = (over.as_millis() / FADE_STEP.as_millis()).max(1) as u32;
+    let start = tokio::time::Instant::now();
+    for k in 1..=steps {
+        if WANTED.load(Ordering::SeqCst) != wanted {
+            return (at, true);
+        }
+        let t = k as f32 / steps as f32;
+        for ((index, from, to), at) in moves.iter().zip(at.iter_mut()) {
+            if at.is_none() {
+                continue;
+            }
+            let v = between(from, to, t);
+            match sound_server::set_volume(*index, &v).await {
+                Ok(()) => *at = Some(v),
+                Err(e) => {
+                    tracing::debug!("couldn't set stream {index}: {e}");
+                    *at = None;
+                }
+            }
+        }
+        if k < steps {
+            tokio::time::sleep_until(start + FADE_STEP * k).await;
+        }
+    }
+    (at, false)
+}
+
+/// Move streams already turned down to `share` of their volume before,
+/// leaving any whose volume someone else changed meanwhile.
+async fn restep(
+    list: Vec<(u32, Vec<u32>, Vec<u32>)>,
+    share: f32,
+    over: Duration,
+    wanted: u64,
+) -> Vec<(u32, Vec<u32>, Vec<u32>)> {
+    let now = sound_server::streams().await.unwrap_or_default();
+    let moving: Vec<bool> = list
+        .iter()
+        .map(|(index, before, set)| {
+            scaled(before, share) != *set && now.iter().any(|s| s.index == *index && untouched(&s.volume, set))
+        })
+        .collect();
+    let moves: Vec<_> = list
+        .iter()
+        .zip(&moving)
+        .filter(|(_, m)| **m)
+        .map(|((index, before, set), _)| (*index, set.clone(), scaled(before, share)))
+        .collect();
+    let (mut reached, _) = fade(&moves, over, wanted).await;
+    reached.reverse();
+    list.into_iter()
+        .zip(moving)
+        .map(|((index, before, set), moved)| {
+            let set = if moved { reached.pop().flatten().unwrap_or(set) } else { set };
+            (index, before, set)
+        })
+        .collect()
+}
+
+/// Turn every playing stream down to `share`, fading; `None` if there is
+/// nothing to turn down this way.
+async fn duck_streams(share: f32, over: Duration, wanted: u64) -> Option<Ducked> {
     let streams = match sound_server::streams().await {
         Ok(s) => s,
         Err(e) => {
@@ -479,14 +576,20 @@ async fn duck_streams(share: f32) -> Option<Ducked> {
             return None;
         }
     };
-    let mut done = Vec::new();
-    for s in streams.into_iter().filter(|s| !s.corked && !s.volume.is_empty()) {
-        let set = scaled(&s.volume, share);
-        match sound_server::set_volume(s.index, &set).await {
-            Ok(()) => done.push((s.index, s.volume, set)),
-            Err(e) => tracing::debug!("couldn't turn down {}: {e}", s.app),
-        }
-    }
+    let moves: Vec<_> = streams
+        .into_iter()
+        .filter(|s| !s.corked && !s.volume.is_empty())
+        .map(|s| {
+            let to = scaled(&s.volume, share);
+            (s.index, s.volume, to)
+        })
+        .collect();
+    let (reached, _) = fade(&moves, over, wanted).await;
+    let done: Vec<_> = moves
+        .into_iter()
+        .zip(reached)
+        .filter_map(|((index, before, _), at)| at.map(|at| (index, before, at)))
+        .collect();
     (!done.is_empty()).then_some(Ducked::Volumes(done))
 }
 
@@ -582,6 +685,26 @@ mod tests {
         assert!(v.duck_music < v.duck_music_speaking && v.duck_music_speaking < 1.0);
         // Turned down, but still clearly heard (no more than 25 dB down).
         assert!(60.0 * v.duck_music.log10() > -25.0);
+    }
+
+    #[test]
+    fn fades_are_smooth_and_land_exactly() {
+        let (up, down) = (vec![65536, 65536], vec![26214, 26214]);
+        assert_eq!(between(&up, &down, 0.0), up);
+        assert_eq!(between(&up, &down, 1.0), down);
+        // Every step moves the same way, by no more than a few dB.
+        let steps: Vec<u32> = (0..=13).map(|k| between(&up, &down, k as f32 / 13.0)[0]).collect();
+        for w in steps.windows(2) {
+            assert!(w[1] <= w[0]);
+            let db = 60.0 * (w[0] as f32 / w[1] as f32).log10();
+            assert!(db < 4.0, "{db} dB in one step");
+        }
+        // Halfway on the ear's scale, not the mixer's.
+        let mid = between(&up, &down, 0.5)[0] as f32 / 65536.0;
+        assert!((mid - (0.4f32).sqrt()).abs() < 0.01, "{mid}");
+        // To and from silence too.
+        assert_eq!(between(&[0], &[30000], 1.0), vec![30000]);
+        assert_eq!(between(&[30000], &[0], 0.5), vec![15000]);
     }
 
     #[test]

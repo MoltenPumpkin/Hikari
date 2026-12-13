@@ -206,6 +206,9 @@ pub struct VoiceConfig {
     /// The music's share of its volume while Hikari speaks: a little louder
     /// than while it listens. It goes back up as soon as Hikari finishes.
     pub duck_music_speaking: f32,
+    /// How long each change of the music's volume takes, in milliseconds:
+    /// it fades rather than jumps. 0 changes it at once.
+    pub duck_fade_ms: u32,
     /// The wake word's sensitivity while music plays on the speakers, lower
     /// than usual so a lyric is less likely to wake Hikari.
     pub music_wake_sensitivity: f32,
@@ -236,6 +239,7 @@ impl Default for VoiceConfig {
             threads: 0,
             duck_music: 0.4,
             duck_music_speaking: 0.6,
+            duck_fade_ms: 400,
             music_wake_sensitivity: 0.45,
             double_clap: true,
             double_clap_visible: "play Should I Stay or Should I Go - Remastered by The Clash".into(),
@@ -328,6 +332,10 @@ impl Config {
                 warnings.push(format!("hikari.toml: voice.{name} = {value} is out of range; using {clamped}"));
                 *value = clamped;
             }
+        }
+        if v.duck_fade_ms > 3000 {
+            warnings.push(format!("hikari.toml: voice.duck_fade_ms = {} is out of range; using 3000", v.duck_fade_ms));
+            v.duck_fade_ms = 3000;
         }
         if v.sentence_pause_ms > 2000 {
             warnings.push(format!(

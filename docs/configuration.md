@@ -57,6 +57,7 @@ unload_after_s = 300      # free the recogniser's memory after this long idle (0
 threads = 0               # threads for the speech models; 0 picks for your CPU
 duck_music = 0.4          # music volume while Hikari listens (mixer scale: 0.5 a little down, 0.2 quiet, 0.1 silent); 1.0: leave it, 0.0: pause it
 duck_music_speaking = 0.6 # music volume while Hikari speaks; back to normal as soon as it finishes
+duck_fade_ms = 400        # each change of the music's volume fades over this long; 0: at once
 music_wake_sensitivity = 0.45 # the wake word while music plays on the speakers
 double_clap = true        # two claps wake Hikari, like saying its name (HUD hidden)
 double_clap_visible = "play Should I Stay or Should I Go - Remastered by The Clash"
