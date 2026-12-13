@@ -15,6 +15,8 @@ grid = "#3fdc5a"
 warning = "#e8ff5a"
 critical = "#ff5f52"
 claude = "#b993ff"
+# Category colours, e.g. the families of the periodic table.
+series = ["#d7ff5a", "#b8ff6a", "#3fdc5a", "#5fcf8f", "#9dffb0", "#e6ffe4", "#7fffd4", "#a8ff8a", "#62f07a", "#2fb84a"]
 
 [fonts]
 sans = "JetBrains Mono"

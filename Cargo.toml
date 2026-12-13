@@ -10,6 +10,7 @@ members = [
     "crates/hikari-daemon",
     "crates/hikari-ui",
     "crates/hikari-cli",
+    "crates/hikari-widgets",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ hikari-display = { path = "crates/hikari-display" }
 hikari-intents = { path = "crates/hikari-intents" }
 hikari-commands = { path = "crates/hikari-commands" }
 hikari-audio = { path = "crates/hikari-audio" }
+hikari-widgets = { path = "crates/hikari-widgets" }
 
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
@@ -34,6 +36,8 @@ libloading = "0.9"
 futures = "0.3"
 # The HUD: canvas drawing on wgpu, with tiny-skia as the software fallback.
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "x11", "wayland", "canvas", "tokio", "thread-pool"] }
+# To tell the GPU renderer from the software fallback; same version as iced uses.
+iced_renderer = { version = "0.14", default-features = false }
 if-addrs = "0.16"
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
 png = "0.18"

@@ -4,18 +4,22 @@
 use crate::anim::OrbMotion;
 use crate::clock::{self, ClockText};
 use crate::core_hud::{CoreHud, Link, Model};
-use crate::dashboard::{GridModel, GridView};
+use crate::dashboard::{GridModel, GridView, PipView};
 use crate::link::{self, Outbox};
 use crate::media::MediaState;
 use crate::meter::Meter;
 use crate::overlay::{self, IdentifyView, ToastView};
 use crate::surface;
-use hikari_core::dashboard::{Layout, Mode, Show};
+use hikari_core::dashboard::{Dashboard, Layout, Mode, Show};
 use hikari_core::ipc::{
     Caption, FromShell, IdentifyCard, Live, Screen, ShellSetup, Surface, ToShell, Toast, TranscriptLine, VoicePhase,
     VoiceState,
 };
+use hikari_core::today::Today;
+use hikari_core::widgets::Data;
 use hikari_display::x11::Rect;
+use hikari_widgets::astro::{GeoPoint, Sky};
+use hikari_widgets::sys::Sampler;
 use iced::widget::canvas::{self, Cache};
 use iced::window::{self, Level, Position};
 use iced::{Element, Length, Point, Size, Subscription, Task, keyboard};
@@ -50,6 +54,10 @@ pub struct Preview {
     pub overlay: Option<PreviewOverlay>,
     /// A sample song, with made-up levels.
     pub media: Option<hikari_core::ipc::Media>,
+    /// Sample news and a sample day for the Today widgets.
+    pub today: Option<Today>,
+    /// Show this dashboard in the HUD's place, as "show the …" does.
+    pub focus: Option<Dashboard>,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +157,19 @@ pub struct App {
     started: Instant,
     last_tick: Instant,
     screenshot_taken: bool,
+    /// A dashboard shown in place of what the voice's monitor normally shows.
+    focus: Option<Box<Dashboard>>,
+    /// The focus waiting for the current one to fade out.
+    next_focus: Option<Option<Box<Dashboard>>>,
+    /// How far the voice monitor's content has faded in, for swapping it.
+    content: f32,
+    /// Live readings of this computer, while a widget shows them.
+    sampler: Option<Sampler>,
+    last_sample: Option<Instant>,
+    /// The Sun, Moon and planets now, while a widget shows them.
+    sky: Option<Sky>,
+    last_sky: Option<Instant>,
+    today: Option<Today>,
 }
 
 impl App {
@@ -176,6 +197,14 @@ impl App {
             started: now,
             last_tick: now,
             screenshot_taken: false,
+            focus: opts.preview.as_ref().and_then(|p| p.focus.clone()).map(Box::new),
+            next_focus: None,
+            content: 1.0,
+            sampler: None,
+            last_sample: None,
+            sky: None,
+            last_sky: None,
+            today: opts.preview.as_ref().and_then(|p| p.today.clone()),
             opts,
         };
         app.refresh_clock();
@@ -432,6 +461,9 @@ impl App {
 
     fn hide(&mut self, tell_daemon: bool) -> Task<Message> {
         self.want_visible = false;
+        self.focus = None;
+        self.next_focus = None;
+        self.content = 1.0;
         if tell_daemon {
             self.tell(FromShell::Dismissed);
         }
@@ -610,7 +642,65 @@ impl App {
                 self.media.set_levels(&l, Instant::now());
                 Task::none()
             }
+            ToShell::Focus(d) => {
+                if d != self.focus {
+                    self.next_focus = Some(d);
+                }
+                Task::none()
+            }
+            ToShell::Today(t) => {
+                self.today = Some(*t);
+                Task::none()
+            }
             ToShell::Quit => iced::exit(),
+        }
+    }
+
+    /// The dashboards on screen now, the focus included.
+    fn shown(&self) -> impl Iterator<Item = &Dashboard> {
+        let surfaces = self.windows.values().filter_map(|w| match &w.kind {
+            Kind::Surface(s) if !w.closing => Some(&s.dashboard),
+            _ => None,
+        });
+        surfaces.chain(self.focus.as_deref())
+    }
+
+    /// Whether a dashboard on screen has a widget that needs `data`.
+    fn shows(&self, data: Data) -> bool {
+        self.shown()
+            .any(|d| d.widgets.iter().any(|w| hikari_core::widgets::find(&w.kind).is_some_and(|i| i.data == data)))
+    }
+
+    /// Dashboards with moving widgets (a turning globe, a scanning table).
+    fn animated(&self) -> bool {
+        self.shows(Data::System)
+            || self.shows(Data::Sky)
+            || self.shows(Data::Today)
+            || self.shown().any(|d| d.widgets.iter().any(|w| matches!(w.kind.as_str(), "periodic-table" | "element")))
+    }
+
+    /// Take readings and work out the sky, once a second, only while shown.
+    fn refresh_data(&mut self, now: Instant) {
+        let due = |last: Option<Instant>| last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
+        if self.shows(Data::System) {
+            if due(self.last_sample) {
+                self.sampler.get_or_insert_with(Sampler::default).sample_at(now);
+                self.last_sample = Some(now);
+            }
+        } else if self.sampler.is_some() {
+            self.sampler = None;
+            self.last_sample = None;
+        }
+        if self.shows(Data::Sky) || self.shows(Data::Today) {
+            if due(self.last_sky) {
+                let here =
+                    self.setup.as_ref().and_then(|s| s.place.as_ref()).map(|p| GeoPoint { lat: p.lat, lon: p.lon });
+                self.sky = Some(Sky::at(unix_now(), here));
+                self.last_sky = Some(now);
+            }
+        } else {
+            self.sky = None;
+            self.last_sky = None;
         }
     }
 
@@ -625,6 +715,21 @@ impl App {
         self.media.update(dt, Instant::now());
         let settled = self.motion.settled(&self.voice);
         let now = Instant::now();
+        // Swapping what the voice's monitor shows: fade out, swap, fade in.
+        let swap_speed = if reduced { 1.0 / 0.12 } else { 1.0 / 0.35 };
+        if self.next_focus.is_some() {
+            self.content = (self.content - dt * swap_speed).max(0.0);
+            if self.content <= 0.0 {
+                self.focus = self.next_focus.take().flatten();
+                for w in self.windows.values_mut() {
+                    w.clear();
+                    w.still_key = None;
+                }
+            }
+        } else {
+            self.content = (self.content + dt * swap_speed).min(1.0);
+        }
+        self.refresh_data(now);
         let theme_id = self.setup.as_ref().map(|s| s.theme.id.clone()).unwrap_or_default();
 
         let mut tasks = Vec::new();
@@ -653,7 +758,9 @@ impl App {
                 Kind::Surface(s) => s.theme.as_ref().map_or(theme_id.clone(), |t| t.id.clone()),
                 _ => theme_id.clone(),
             };
-            let key = (w.reveal, theme);
+            let voice_window = matches!(&w.kind, Kind::Surface(s) if s.voice);
+            let shown = if voice_window { w.reveal.min(self.content) } else { w.reveal };
+            let key = (shown, theme);
             if w.still_key.as_ref() != Some(&key) {
                 w.clear();
                 w.still_key = Some(key);
@@ -691,6 +798,8 @@ impl App {
         let overlays = self.windows.values().any(|w| w.until.is_some());
         let demo_loop = self.opts.preview.as_ref().is_some_and(|p| p.voice.is_none());
         let busy = transitioning
+            || self.next_focus.is_some()
+            || self.content < 1.0
             || !self.motion.settled(&self.voice)
             || self.meter.active()
             || self.live.is_some()
@@ -700,6 +809,16 @@ impl App {
         } else if self.media.active() && self.want_visible {
             // Only the music scope moves: it reads fine at 30.
             ui.active_fps.min(30)
+        } else if self.animated() && !ui.reduced_motion {
+            // A turning globe or a scanning table: smooth, but not flat out,
+            // and gentler still without a GPU.
+            if crate::dashboard::SOFTWARE.load(std::sync::atomic::Ordering::Relaxed) {
+                10
+            } else if setup.on_battery {
+                ui.battery_fps.max(15)
+            } else {
+                ui.active_fps.min(30)
+            }
         } else if overlays {
             // Only waiting for a card or toast to expire.
             4
@@ -759,7 +878,9 @@ impl App {
                 } else {
                     (&self.rest_motion, &self.idle_voice, None, &[][..], None, None)
                 };
-                if s.dashboard.layout == Layout::Core {
+                let focus = self.focus.as_deref().filter(|_| s.voice);
+                let reveal = if s.voice { w.reveal.min(self.content) } else { w.reveal };
+                if s.dashboard.layout == Layout::Core && focus.is_none() {
                     let model = Model {
                         setup,
                         theme,
@@ -772,18 +893,19 @@ impl App {
                         bars,
                         transcript: &self.transcript,
                         live,
-                        reveal: w.reveal,
+                        reveal,
                         time: self.started.elapsed().as_secs_f32(),
                         link: self.link,
-                        orb_still: w.reveal >= 1.0 && motion.settled(voice),
+                        orb_still: reveal >= 1.0 && motion.settled(voice),
                         media,
                     };
                     fill(CoreHud { model, still: &w.still, orb_base: &w.orb_base })
                 } else {
+                    let dashboard = focus.unwrap_or(&s.dashboard);
                     let model = GridModel {
                         setup,
                         theme,
-                        dashboard: &s.dashboard,
+                        dashboard,
                         screen: &s.screen,
                         clock: &self.clock,
                         motion: &self.motion,
@@ -793,12 +915,22 @@ impl App {
                         bars: self.meter.bars(),
                         transcript: &self.transcript,
                         live: self.live.as_ref(),
-                        reveal: w.reveal,
+                        reveal,
                         time: self.started.elapsed().as_secs_f32(),
                         link: self.link,
                         background,
+                        unix: unix_now(),
+                        zone: &self.zone,
+                        sys: self.sampler.as_ref().filter(|s| s.has_readings()),
+                        sky: self.sky.as_ref(),
+                        today: self.today.as_ref(),
+                        pip: focus.is_some() && voiced && !dashboard.can_have_voice(),
                     };
-                    fill(GridView { model, still: &w.still })
+                    if model.pip {
+                        iced::widget::stack![fill(GridView { model, still: &w.still }), fill(PipView { model })].into()
+                    } else {
+                        fill(GridView { model, still: &w.still })
+                    }
                 }
             }
             Kind::Identify(card) => fill(IdentifyView {
@@ -829,6 +961,9 @@ impl App {
 
     pub fn title(&self, id: window::Id) -> String {
         match self.windows.get(&id).map(|w| &w.kind) {
+            Some(Kind::Surface(s)) if s.voice && self.focus.is_some() => {
+                format!("Hikari · {}", self.focus.as_ref().map_or("", |d| d.name.as_str()))
+            }
             Some(Kind::Surface(s)) if s.dashboard.layout != Layout::Core => format!("Hikari · {}", s.dashboard.name),
             Some(Kind::Identify(c)) => format!("Hikari · monitor {}", c.number),
             Some(Kind::Toast(_)) => "Hikari · notice".into(),
@@ -840,4 +975,9 @@ impl App {
 /// A canvas filling its window.
 fn fill<'a, P: canvas::Program<Message> + 'a>(program: P) -> Element<'a, Message> {
     canvas::Canvas::new(program).width(Length::Fill).height(Length::Fill).into()
+}
+
+/// Seconds since the Unix epoch.
+fn unix_now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }

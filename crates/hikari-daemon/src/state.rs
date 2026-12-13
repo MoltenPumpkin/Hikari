@@ -55,6 +55,12 @@ pub struct Inner {
     pub seen: Vec<String>,
     /// Music on the speakers, and how it is kept out of what Hikari hears.
     pub music: crate::music::MusicState,
+    /// A dashboard shown in the HUD's place ("show me the periodic table").
+    pub focus: Option<Box<hikari_core::dashboard::Dashboard>>,
+    /// What the Today dashboard shows.
+    pub today: hikari_core::today::Today,
+    /// The day `today.day` is for.
+    pub day_date: Option<jiff::civil::Date>,
 }
 
 pub struct Daemon {
@@ -99,6 +105,9 @@ impl Daemon {
             voice_screen: None,
             seen: crate::layout::load_seen(&paths),
             music: Default::default(),
+            focus: None,
+            today: Default::default(),
+            day_date: None,
         };
         (inner.monitors, inner.monitors_warnings) = MonitorsConfig::load(&paths.monitors_file());
         crate::layout::remember_screens(&paths, &mut inner, true);
@@ -145,6 +154,8 @@ impl Daemon {
             ToShell::Transcript(inner.transcript.clone()),
             ToShell::Live(inner.live.clone()),
             ToShell::Media(inner.music.media.clone()),
+            ToShell::Today(Box::new(inner.today.clone())),
+            ToShell::Focus(inner.focus.clone()),
             ToShell::Visible(inner.visible),
         ];
         (snapshot, rx)
@@ -173,6 +184,7 @@ impl Daemon {
         self.refresh_setup(&mut inner);
         inner.layout_profile = crate::layout::active_profile(&inner).0.map(|p| p.name.clone());
         for toast in toasts.finish(&before, &inner) {
+            self.log_into(&mut inner, hikari_core::today::DayKind::Monitor, &toast.title);
             self.broadcast(ToShell::Toast(toast));
         }
         drop(inner);
@@ -260,6 +272,9 @@ impl Daemon {
                 // Shown: the windows must be in place before they appear.
                 if visible {
                     self.refresh_setup(&mut inner);
+                } else if inner.focus.take().is_some() {
+                    // Next time the HUD opens, it is the HUD.
+                    self.broadcast(ToShell::Focus(None));
                 }
                 self.broadcast(ToShell::Visible(visible));
                 if !visible {
@@ -361,6 +376,10 @@ impl Daemon {
         let excess = inner.transcript.len().saturating_sub(40);
         inner.transcript.drain(..excess);
         self.broadcast(ToShell::Transcript(inner.transcript.clone()));
+        drop(inner);
+        if you {
+            self.log_day(hikari_core::today::DayKind::Asked, text);
+        }
     }
 
     pub fn set_live(&self, live: Option<Live>) {
@@ -604,6 +623,8 @@ pub fn build_setup(inner: &Inner) -> (ShellSetup, Vec<String>) {
         },
         user_name,
         on_battery: p.power.on_ac == Some(false),
+        machine: hikari_core::ipc::Machine::from_profile(p),
+        place: hikari_core::ipc::Place::from_profile(p),
         ui,
     };
     (setup, warnings)
@@ -624,5 +645,7 @@ fn placeholder_setup() -> ShellSetup {
         clock: ClockFacts { clock_24h: true, timezone: "UTC".into(), language: "en".into() },
         user_name: String::new(),
         on_battery: false,
+        machine: Default::default(),
+        place: None,
     }
 }

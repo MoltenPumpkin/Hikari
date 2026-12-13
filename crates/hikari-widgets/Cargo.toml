@@ -1,0 +1,19 @@
+[package]
+name = "hikari-widgets"
+description = "Data for Hikari's dashboards: the elements, the sky, the planet and this computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+hikari-core.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

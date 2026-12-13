@@ -1,0 +1,51 @@
+# This computer: what it is and what it is doing right now. Readings are
+# taken once a second, only while the dashboard is on screen.
+name = "System"
+description = "This computer's specifications and live use: processor, memory, disks, network, power and more"
+mode = "fullscreen"
+grid = [24, 15]
+
+[[widgets]]
+kind = "machine"
+at = [0, 0]
+size = [24, 2]
+
+[[widgets]]
+kind = "cpu"
+at = [0, 2]
+size = [9, 6]
+
+[[widgets]]
+kind = "memory"
+at = [9, 2]
+size = [5, 6]
+
+[[widgets]]
+kind = "graphics"
+at = [14, 2]
+size = [5, 6]
+
+[[widgets]]
+kind = "power"
+at = [19, 2]
+size = [5, 6]
+
+[[widgets]]
+kind = "network"
+at = [0, 8]
+size = [7, 7]
+
+[[widgets]]
+kind = "storage"
+at = [7, 8]
+size = [6, 7]
+
+[[widgets]]
+kind = "sensors"
+at = [13, 8]
+size = [5, 7]
+
+[[widgets]]
+kind = "processes"
+at = [18, 8]
+size = [6, 7]

@@ -1,0 +1,22 @@
+# Solar: amber and gold, warm as late sun.
+name = "Solar"
+description = "Amber and gold, warm as late sun"
+glass_opacity = 0.86
+glow = 1.05
+
+[colors]
+background = "#0d0804"
+primary = "#ffe2a8"
+secondary = "#ff9f40"
+text = "#fff3e3"
+text_dim = "#a08a70"
+grid = "#ff9f40"
+warning = "#ffd23f"
+critical = "#ff4b3e"
+claude = "#b79bff"
+# Category colours, e.g. the families of the periodic table.
+series = ["#ff6b3d", "#ffd23f", "#ff9f40", "#e6b980", "#c9e265", "#ffe2a8", "#ff5a7a", "#b79bff", "#ffc178", "#ff8c66"]
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

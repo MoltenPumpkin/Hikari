@@ -1,0 +1,17 @@
+# The periodic table, coloured by family with the theme's series colours.
+# One element is shown in detail in the gap at the top: the element of the
+# day, then the rest of the table in turn.
+name = "Periodic table"
+description = "All 118 elements by family, with one in detail"
+mode = "fullscreen"
+grid = [24, 14]
+
+[[widgets]]
+kind = "header"
+at = [0, 0]
+size = [24, 1]
+
+[[widgets]]
+kind = "periodic-table"
+at = [0, 1]
+size = [24, 13]

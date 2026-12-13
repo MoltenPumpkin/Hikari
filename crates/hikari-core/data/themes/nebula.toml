@@ -1,0 +1,22 @@
+# Nebula: violet and starlight, like deep space.
+name = "Nebula"
+description = "Violet and starlight, like deep space"
+glass_opacity = 0.88
+glow = 1.15
+
+[colors]
+background = "#07050f"
+primary = "#f0d9ff"
+secondary = "#b26bff"
+text = "#efe9ff"
+text_dim = "#8a7fa6"
+grid = "#7e5cff"
+warning = "#ffb347"
+critical = "#ff4f7b"
+claude = "#ff8ad8"
+# Category colours, e.g. the families of the periodic table.
+series = ["#ff8a8a", "#ffc36b", "#b26bff", "#7f9bff", "#66e3c4", "#f0d9ff", "#ff6fb5", "#66d1ff", "#d59bff", "#ff9fe8"]
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

@@ -103,6 +103,8 @@ async fn cli_and_shell_round_trip() {
     assert_eq!(next(&mut shell).await, ToShell::Transcript(Vec::new()));
     assert_eq!(next(&mut shell).await, ToShell::Live(None));
     assert_eq!(next(&mut shell).await, ToShell::Media(None));
+    assert!(matches!(next(&mut shell).await, ToShell::Today(_)));
+    assert_eq!(next(&mut shell).await, ToShell::Focus(None));
     assert_eq!(next(&mut shell).await, ToShell::Visible(true));
 
     // Without --no-shell the status would report the UI process; here it is off.

@@ -560,6 +560,7 @@ impl Conversation {
     pub async fn fire(self: &Arc<Self>, daemon: &Arc<Daemon>, item: Item) {
         let message = self.commands.fired_message(&item);
         tracing::info!("{message}");
+        daemon.log_day(hikari_core::today::DayKind::Rang, &message);
         let rings = matches!(item.kind, Kind::Timer | Kind::Alarm);
         if let Err(e) = self.commands.notify(&message, "", rings).await {
             tracing::debug!("no desktop notification: {e}");

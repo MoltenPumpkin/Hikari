@@ -167,6 +167,57 @@ pub fn sample_media_levels(t: f32, guard: MusicGuard, voice: f32) -> MediaLevels
     MediaLevels { bands, level, heard: (level * leak + voice * 0.5).min(1.0) }
 }
 
+/// A made-up Today for previews: invented headlines, not real news.
+pub fn sample_today(now_ms: u64) -> crate::today::Today {
+    use crate::today::{DayEvent, DayKind, Event, Feed, Read, Today};
+    let news = [
+        "A research vessel maps a previously uncharted ridge on the floor of the southern ocean.",
+        "A city opens the world's longest covered bicycle path, linking twelve neighbourhoods.",
+        "Astronomers report a faint companion orbiting a nearby red dwarf.",
+        "A national library finishes digitising its collection of medieval star charts.",
+    ];
+    let past = [
+        (1998, "An imaginary observatory records the first light of its new telescope."),
+        (1961, "A sample harbour bridge opens to traffic after six years of work."),
+        (1903, "A demonstration flight lasts twelve seconds over a windswept beach."),
+        (1843, "A made-up novella about a winter's night is published."),
+        (1577, "An example expedition sets out to sail around the world."),
+    ];
+    let reads = [
+        ("Aurora", "Natural light display in the sky", 412_000),
+        ("Winter solstice", "Astronomical event", 268_000),
+        ("Geminids", "Meteor shower", 151_000),
+        ("Periodic table", "Tabular arrangement of the chemical elements", 98_000),
+    ];
+    let hour = 3_600_000;
+    let day = [
+        (8 * hour + 2 * 60_000, DayKind::Started, "Hikari started"),
+        (8 * hour + 15 * 60_000, DayKind::Asked, "What's the weather like"),
+        (9 * hour + 40 * 60_000, DayKind::Played, "Sample Song — Example Band"),
+        (11 * hour, DayKind::Rang, "Timer for 25 minutes"),
+        (13 * hour + 5 * 60_000, DayKind::Monitor, "Monitor 2 connected"),
+        (14 * hour + 30 * 60_000, DayKind::Asked, "Show me the periodic table"),
+    ];
+    let midnight = now_ms - now_ms % (24 * hour);
+    Today {
+        feed: Some(Feed {
+            date: String::new(),
+            news: news.iter().map(|s| (*s).to_string()).collect(),
+            on_this_day: past.iter().map(|(year, text)| Event { year: *year, text: (*text).into() }).collect(),
+            most_read: reads
+                .iter()
+                .map(|(t, d, v)| Read { title: (*t).into(), description: (*d).into(), views: *v })
+                .collect(),
+        }),
+        feed_note: String::new(),
+        day: day
+            .iter()
+            .filter(|(at, ..)| midnight + at <= now_ms)
+            .map(|(at, kind, text)| DayEvent { at_ms: midnight + at, kind: *kind, text: (*text).into() })
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

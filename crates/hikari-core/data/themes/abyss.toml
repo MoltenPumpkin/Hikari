@@ -1,0 +1,22 @@
+# Abyss: sea-green light in deep water.
+name = "Abyss"
+description = "Sea-green light in deep water"
+glass_opacity = 0.88
+glow = 1.0
+
+[colors]
+background = "#02090c"
+primary = "#c8fff4"
+secondary = "#21d4b4"
+text = "#e6fbf7"
+text_dim = "#6f9a95"
+grid = "#1fa3b8"
+warning = "#ffbe55"
+critical = "#ff5a6a"
+claude = "#a58bff"
+# Category colours, e.g. the families of the periodic table.
+series = ["#ff9e7a", "#ffd27a", "#21d4b4", "#4fa8ff", "#a3e87a", "#c8fff4", "#ff7aa8", "#a58bff", "#5ef0dc", "#7fd0ff"]
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

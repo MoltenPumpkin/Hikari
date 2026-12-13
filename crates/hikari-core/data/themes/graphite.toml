@@ -1,0 +1,22 @@
+# Graphite: quiet silver and grey, with little glow.
+name = "Graphite"
+description = "Quiet silver and grey, with little glow"
+glass_opacity = 0.9
+glow = 0.45
+
+[colors]
+background = "#08090a"
+primary = "#f2f2f2"
+secondary = "#a9b4bf"
+text = "#f4f5f6"
+text_dim = "#7d848b"
+grid = "#9aa4ad"
+warning = "#f5c451"
+critical = "#ff5c5c"
+claude = "#b3a1ff"
+# Category colours, e.g. the families of the periodic table.
+series = ["#e88b7a", "#e8c27a", "#a9b4bf", "#8fa3c7", "#9fc7a3", "#f2f2f2", "#d68fb0", "#b3a1ff", "#c9ced3", "#8a9199"]
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

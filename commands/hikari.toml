@@ -70,13 +70,25 @@ examples = ["what's on my screens", "list my monitors", "what profile am I using
 id = "dashboard.assign"
 summary = "Put a dashboard on a monitor"
 phrases = ["(put|show|place|move) [the] {dashboard} [dashboard] (on|onto|to) [the|my] {monitor}", "(put|show) {monitor} [to] [the] {dashboard} [dashboard]", "{dashboard} [dashboard] on [the|my] {monitor}"]
-examples = ["put the minimal clock on the left screen", "show the sidebar on monitor 2", "move the voice panel to the laptop screen", "minimal clock on the big screen"]
+examples = ["put the minimal clock on the left screen", "show the system dashboard on monitor 2", "move the periodic table to the laptop screen", "minimal clock on the big screen"]
+
+[[command]]
+id = "dashboard.show"
+summary = "Show a dashboard in place of the HUD"
+phrases = ["show [me] [the|my] {dashboard} [dashboard]", "(open|bring up|pull up) [the|my] {dashboard} [dashboard]", "(switch|go) to [the|my] {dashboard} [dashboard]"]
+examples = ["show me the periodic table", "open the earth dashboard", "switch to today", "show me my system", "bring up the minimal clock"]
+
+[[command]]
+id = "dashboard.back"
+summary = "Go back to the HUD from a dashboard"
+phrases = ["go back", "[go] back to the (hud|main hud|main screen|orb)", "(exit|leave) [this|the] (dashboard|view)"]
+examples = ["go back", "back to the hud", "leave this dashboard"]
 
 [[command]]
 id = "dashboard.remove"
 summary = "Take a dashboard off a monitor"
 phrases = ["(remove|take) [the] {dashboard} [dashboard] (off|from) [the|my] {monitor}", "(remove|take away|get rid of) [the] {dashboard} [dashboard]"]
-examples = ["remove the minimal clock from the left screen", "take the sidebar off monitor 2", "get rid of the minimal clock", "remove the voice panel"]
+examples = ["remove the minimal clock from the left screen", "take the system dashboard off monitor 2", "get rid of the minimal clock", "remove the periodic table"]
 
 [[command]]
 id = "dashboard.clear"

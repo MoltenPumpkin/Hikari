@@ -1246,8 +1246,10 @@ dependencies = [
  "hikari-detect",
  "hikari-display",
  "hikari-intents",
+ "hikari-widgets",
  "jiff",
  "libc",
+ "reqwest",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1304,13 +1306,25 @@ dependencies = [
  "futures",
  "hikari-core",
  "hikari-display",
+ "hikari-widgets",
  "iced",
+ "iced_renderer",
  "jiff",
  "png",
  "tokio",
  "toml",
  "tracing",
  "ttf-parser",
+]
+
+[[package]]
+name = "hikari-widgets"
+version = "0.1.0"
+dependencies = [
+ "hikari-core",
+ "libc",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

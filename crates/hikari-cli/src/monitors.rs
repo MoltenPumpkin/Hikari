@@ -131,13 +131,59 @@ pub fn render(r: &MonitorsReport, paths: &Paths) -> String {
     out
 }
 
-/// List the dashboards; needs no daemon.
-pub fn dashboards(paths: &Paths) {
+#[derive(Debug, clap::Subcommand)]
+pub enum DashboardsCommand {
+    /// Show a dashboard in the HUD's place on the voice's monitor.
+    Show {
+        #[arg(required = true, num_args = 1..)]
+        name: Vec<String>,
+    },
+    /// Go back to the HUD.
+    Back,
+}
+
+/// List the dashboards or the widgets (needing no daemon), or show one.
+pub async fn dashboards(paths: &Paths, command: Option<DashboardsCommand>, widgets: bool) -> anyhow::Result<()> {
+    let dashboard = match command {
+        Some(DashboardsCommand::Show { name }) => Some(name.join(" ")),
+        Some(DashboardsCommand::Back) => None,
+        None => {
+            if widgets {
+                list_widgets();
+            } else {
+                list_dashboards(paths);
+            }
+            return Ok(());
+        }
+    };
+    crate::control::simple(paths, Request::Monitors(MonitorAction::Focus { dashboard })).await
+}
+
+fn list_widgets() {
+    use hikari_core::widgets::{CATALOG, Data};
+    for w in CATALOG {
+        let needs = match w.data {
+            Data::None => "",
+            Data::Voice => " (the voice)",
+            Data::System => " (live readings)",
+            Data::Sky => " (the sky)",
+            Data::Today => " (Wikipedia, your day)",
+        };
+        println!("  {:<16} {}{}", w.name, w.summary, dim(needs));
+    }
+    println!("{}", dim("Place them in a dashboard file with [[widgets]] kind = \"name\" (see docs/dashboards.md)"));
+}
+
+fn list_dashboards(paths: &Paths) {
     let all = Dashboards::load(&paths.dashboards());
     for d in all.all() {
-        let what = match d.layout {
-            hikari_core::dashboard::Layout::Core => "the full HUD".to_string(),
-            _ => d.widgets.iter().map(|w| w.kind.name()).collect::<Vec<_>>().join(", "),
+        let what = if d.description.is_empty() {
+            match d.layout {
+                hikari_core::dashboard::Layout::Core => "the full HUD".to_string(),
+                _ => d.widgets.iter().map(|w| w.kind.as_str()).collect::<Vec<_>>().join(", "),
+            }
+        } else {
+            d.description.clone()
         };
         let mode = format!("{:?}", d.mode).to_lowercase();
         println!("  {:<16} {:<18} {}", d.id, d.name, dim(&format!("{mode} · {what}")));

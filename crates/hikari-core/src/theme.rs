@@ -11,13 +11,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use toml::Table;
 
-/// The built-in themes, in display order: `(id, TOML source)`.
-pub const BUILT_IN: &[(&str, &str)] = &[
-    ("hikari", include_str!("../data/themes/hikari.toml")),
-    ("crimson-forge", include_str!("../data/themes/crimson-forge.toml")),
-    ("arctic", include_str!("../data/themes/arctic.toml")),
-    ("phosphor", include_str!("../data/themes/phosphor.toml")),
-];
+/// The built-in themes, the default first: every file in `data/themes`.
+pub const BUILT_IN: &[(&str, &str)] = crate::built_in::BUILT_IN_THEMES;
 
 /// The theme used when the configured one cannot be found.
 pub const DEFAULT_THEME: &str = "hikari";
@@ -58,6 +53,33 @@ pub struct Palette {
     pub critical: Rgba,
     /// Anything Claude is doing or saying.
     pub claude: Rgba,
+    /// Colours for telling categories apart, like the families of the
+    /// periodic table. Optional: themes without them get colours mixed from
+    /// the ones above.
+    #[serde(default)]
+    pub series: Vec<Rgba>,
+}
+
+impl Palette {
+    /// The `i`th category colour.
+    pub fn series(&self, i: usize) -> Rgba {
+        if !self.series.is_empty() {
+            return self.series[i % self.series.len()];
+        }
+        let mixed = [
+            self.secondary,
+            self.primary,
+            self.warning,
+            self.claude,
+            self.critical,
+            self.secondary.mix(self.primary, 0.5),
+            self.text,
+            self.primary.mix(self.warning, 0.5),
+            self.secondary.mix(self.claude, 0.5),
+            self.critical.mix(self.warning, 0.5),
+        ];
+        mixed[i % mixed.len()]
+    }
 }
 
 /// Font family names. The bundled families are `Jost*` and `JetBrains Mono`.
@@ -203,7 +225,12 @@ mod tests {
         let themes = Themes::built_in();
         assert!(themes.errors.is_empty(), "{:?}", themes.errors);
         let ids: Vec<_> = themes.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["hikari", "crimson-forge", "arctic", "phosphor"]);
+        assert_eq!(ids[0], "hikari");
+        assert!(ids.len() >= 9 && ids.contains(&"phosphor") && ids.contains(&"sakura"), "{ids:?}");
+        for t in themes.iter() {
+            assert!(t.colors.series.len() >= 10, "{} needs ten series colours", t.id);
+            assert!(!t.description.is_empty(), "{}", t.id);
+        }
         assert_eq!(themes.get("Crimson Forge").unwrap().name, "Crimson Forge");
     }
 
@@ -231,7 +258,7 @@ mod tests {
             ("typo".to_string(), "extends = \"hikari\"\n[colors]\nprimry = \"#fff\"\n".to_string()),
         ];
         let themes = Themes::from_sources(&user);
-        assert_eq!(themes.iter().count(), 4);
+        assert_eq!(themes.iter().count(), Themes::built_in().iter().count());
         assert_eq!(themes.errors.len(), 5, "{:?}", themes.errors);
         assert!(
             themes.errors.iter().any(|e| matches!(e, ThemeError::MissingParent { parent, .. } if parent == "nope"))

@@ -6,7 +6,8 @@
 //! * [`meter`]: the voice level bars under the orb.
 //! * [`media`]: the now-playing panel and its cancellation scope.
 //! * [`core_hud`]: the Core HUD layout.
-//! * [`dashboard`]: grid dashboards of widgets.
+//! * [`dashboard`]: grid dashboards.
+//! * [`widgets`]: the widgets dashboards are made of, by name.
 //! * [`overlay`]: identify cards and toasts.
 //! * [`surface`]: where each window goes.
 //! * [`app`]: the `hikari-shell` process: window management, animation and
@@ -26,3 +27,4 @@ pub mod orb;
 pub mod overlay;
 pub mod screenshot;
 pub mod surface;
+pub mod widgets;

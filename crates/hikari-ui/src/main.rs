@@ -5,8 +5,8 @@ use clap::Parser;
 use hikari_core::config::Config;
 use hikari_core::dashboard::Dashboards;
 use hikari_core::ipc::{
-    Caption, CaptionKind, ClockFacts, IdentifyCard, MusicGuard, Screen, SessionFacts, ShellSetup, Speaker, Surface,
-    Toast, VoicePhase, VoiceState,
+    Caption, CaptionKind, ClockFacts, IdentifyCard, MusicGuard, Place, Screen, SessionFacts, ShellSetup, Speaker,
+    Surface, Toast, VoicePhase, VoiceState,
 };
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
@@ -44,6 +44,9 @@ struct Args {
     /// Preview: the dashboard to show (see `hikari dashboards`).
     #[arg(long, requires = "preview", default_value = "main-hud")]
     dashboard: String,
+    /// Preview: show this dashboard in the HUD's place, as "show the …" does.
+    #[arg(long, requires = "preview")]
+    focus: Option<String>,
     /// Preview: show an identify card or a toast instead.
     #[arg(long, requires = "preview", value_parser = ["identify", "toast"])]
     overlay: Option<String>,
@@ -123,6 +126,8 @@ fn preview_setup(paths: &Paths, theme: Option<&str>, dashboard: &str, size: (f32
         },
         user_name: profile.user.display_name.clone(),
         on_battery: false,
+        machine: hikari_core::ipc::Machine::from_profile(&profile),
+        place: hikari_core::ipc::Place::from_profile(&profile),
         ui: config.ui,
     })
 }
@@ -155,7 +160,20 @@ fn main() -> anyhow::Result<()> {
     let opts = if args.preview {
         let speaker = if args.claude { Speaker::Claude } else { Speaker::Hikari };
         let kind = if args.state == Some(VoicePhase::Speaking) { CaptionKind::Said } else { CaptionKind::Heard };
-        let setup = preview_setup(&paths, args.theme.as_deref(), &args.dashboard, args.size)?;
+        let mut setup = preview_setup(&paths, args.theme.as_deref(), &args.dashboard, args.size)?;
+        // A place for the sky widgets when detection found none.
+        setup.place.get_or_insert_with(|| Place { lat: 51.48, lon: 0.0, name: "Greenwich".into() });
+        let focus = match &args.focus {
+            Some(name) => Some(
+                Dashboards::load(&paths.dashboards())
+                    .find(name)
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("no dashboard called `{name}`"))?,
+            ),
+            None => None,
+        };
+        let now_ms =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         Options {
             socket: None,
             preview: Some(Preview {
@@ -175,6 +193,8 @@ fn main() -> anyhow::Result<()> {
                     m.ducked = g == "listening";
                     m
                 }),
+                today: Some(hikari_core::demo::sample_today(now_ms)),
+                focus,
             }),
         }
     } else {

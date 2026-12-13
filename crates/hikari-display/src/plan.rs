@@ -443,7 +443,7 @@ laptop = "main-hud"
     fn layout(profile: Option<&str>, visible: bool, voice: Option<&str>, moved: Option<&str>) -> Vec<(String, bool)> {
         let s = desk();
         let c = config();
-        let d = Dashboards::from_sources(&[]);
+        let d = Dashboards::from_sources(&hikari_core::dashboard::examples());
         let p = profile.and_then(|n| c.profile(n));
         let out = plan(&Inputs {
             screens: &s,
@@ -501,7 +501,7 @@ laptop = "main-hud"
             "[[profile]]\nname = \"x\"\n[profile.dashboards]\nleft = \"nope\"\nhallway = \"main-hud\"\n",
             "t",
         );
-        let d = Dashboards::from_sources(&[]);
+        let d = Dashboards::from_sources(&hikari_core::dashboard::examples());
         let out = plan(&Inputs {
             screens: &s,
             config: &c,
@@ -530,7 +530,7 @@ laptop = "main-hud"
         assert_eq!(choose_profile(&c, &laptop).unwrap().name, "laptop only");
         let p = choose_profile(&c2, &laptop).unwrap();
         assert_eq!(p.name, "desk");
-        let d = Dashboards::from_sources(&[]);
+        let d = Dashboards::from_sources(&hikari_core::dashboard::examples());
         let out = plan(&Inputs {
             screens: &laptop,
             config: &c2,
@@ -552,7 +552,7 @@ laptop = "main-hud"
         let s = desk();
         let (c, _) =
             MonitorsConfig::parse("[[profile]]\nname = \"x\"\n[profile.dashboards]\nleft = \"minimal-clock\"\n", "t");
-        let d = Dashboards::from_sources(&[]);
+        let d = Dashboards::from_sources(&hikari_core::dashboard::examples());
         let out = plan(&Inputs {
             screens: &s,
             config: &c,

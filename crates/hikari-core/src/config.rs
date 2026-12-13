@@ -16,6 +16,28 @@ pub struct Config {
     pub voice: VoiceConfig,
     pub spotify: SpotifyConfig,
     pub welcome_home: WelcomeHomeConfig,
+    pub today: TodayConfig,
+}
+
+/// The Today dashboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TodayConfig {
+    /// Fetch Wikipedia's daily feed (news, on this day, most read) once a
+    /// day while a Today widget is on screen. Nothing personal is sent.
+    pub online: bool,
+    /// The Wikipedia to read, e.g. "en" or "de"; empty follows your
+    /// language, falling back to English where Wikipedia has no feed.
+    pub language: String,
+    /// Keep a log of your day (what you asked, what played, timers and
+    /// monitors) for the "your day" widget; kept on this computer for 14 days.
+    pub log: bool,
+}
+
+impl Default for TodayConfig {
+    fn default() -> Self {
+        Self { online: true, language: String::new(), log: true }
+    }
 }
 
 /// Playing music on Spotify by voice (needs Spotify Premium and a one-time

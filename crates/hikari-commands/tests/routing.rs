@@ -11,7 +11,9 @@ impl Lexicon for Names {
         let list: &[&str] = match kind {
             "app" => &["firefox", "terminal", "spotify", "calculator", "steam", "files", "text editor"],
             "theme" => &["hikari", "crimson forge", "arctic", "phosphor"],
-            "dashboard" => &["minimal clock", "sidebar", "voice panel", "main hud"],
+            "dashboard" => {
+                &["minimal clock", "periodic table", "earth and sky", "earth", "today", "system", "main hud"]
+            }
             "profile" => &["desk", "presenting", "laptop"],
             "monitor" => &[
                 "left screen",

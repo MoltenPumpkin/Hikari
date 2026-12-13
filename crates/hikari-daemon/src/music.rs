@@ -187,6 +187,18 @@ impl Daemon {
             _ => false,
         };
         if !same {
+            // A new song starting goes in the day's log.
+            let new_song = media
+                .as_ref()
+                .filter(|m| m.playing && !m.title.is_empty())
+                .filter(|m| inner.music.media.as_ref().is_none_or(|a| (&a.title, &a.artist) != (&m.title, &m.artist)));
+            if let Some(m) = new_song {
+                let text = match &m.artist {
+                    Some(a) if !a.is_empty() => format!("{} — {a}", m.title),
+                    _ => m.title.clone(),
+                };
+                self.log_into(inner, hikari_core::today::DayKind::Played, &text);
+            }
             inner.music.media = media.clone();
             self.broadcast(ToShell::Media(media));
         }

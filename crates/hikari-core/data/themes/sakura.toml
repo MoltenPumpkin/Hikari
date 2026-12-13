@@ -1,0 +1,22 @@
+# Sakura: blossom pink and white on plum-black.
+name = "Sakura"
+description = "Blossom pink and white on plum-black"
+glass_opacity = 0.86
+glow = 1.0
+
+[colors]
+background = "#0b0609"
+primary = "#ffd9e6"
+secondary = "#ff7eb6"
+text = "#fbeef3"
+text_dim = "#9c7f8b"
+grid = "#ff7eb6"
+warning = "#ffc15e"
+critical = "#ff4d6d"
+claude = "#b69cff"
+# Category colours, e.g. the families of the periodic table.
+series = ["#ff9e7a", "#ffd27a", "#ff7eb6", "#e8a0ff", "#a8e6b8", "#ffd9e6", "#ff6680", "#b9a6ff", "#ffc2dc", "#f59fc4"]
+
+[fonts]
+sans = "Jost*"
+mono = "JetBrains Mono"

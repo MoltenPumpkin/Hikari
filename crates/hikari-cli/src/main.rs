@@ -77,8 +77,15 @@ enum Command {
         #[command(subcommand)]
         command: Option<monitors::MonitorsCommand>,
     },
-    /// List the dashboards that can go on a monitor.
-    Dashboards,
+    /// List the dashboards; `show NAME` puts one in the HUD's place, `back`
+    /// returns to the HUD, `--widgets` lists what dashboard files can use.
+    Dashboards {
+        #[command(subcommand)]
+        command: Option<monitors::DashboardsCommand>,
+        /// List the widgets a dashboard file can use.
+        #[arg(long)]
+        widgets: bool,
+    },
     /// Spotify: sign in once (login), sign out (logout), or show the account
     /// and devices (status, the default).
     Spotify {
@@ -206,10 +213,7 @@ fn main() -> Result<()> {
             Command::Move { to } => control::simple(&paths, Request::MoveHud(to)).await,
             Command::Monitors { command } => monitors::run(&paths, command).await,
             Command::Spotify { command } => spotify::run(&paths, command).await,
-            Command::Dashboards => {
-                monitors::dashboards(&paths);
-                Ok(())
-            }
+            Command::Dashboards { command, widgets } => monitors::dashboards(&paths, command, widgets).await,
             Command::Orb { state, claude, level } => control::orb(&paths, state, claude, level).await,
             Command::Caption { text, heard, claude } => control::caption(&paths, text, heard, claude).await,
             Command::Demo => control::simple(&paths, Request::Demo).await,

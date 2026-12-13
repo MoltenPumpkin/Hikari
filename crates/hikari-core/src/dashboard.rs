@@ -8,13 +8,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The built-in dashboards, `(id, TOML)`.
-pub const BUILT_IN: &[(&str, &str)] = &[
-    ("main-hud", include_str!("../data/dashboards/main-hud.toml")),
-    ("minimal-clock", include_str!("../data/dashboards/minimal-clock.toml")),
-    ("sidebar", include_str!("../data/dashboards/sidebar.toml")),
-    ("voice-panel", include_str!("../data/dashboards/voice-panel.toml")),
+/// The built-in dashboards, `(id, TOML)`: every file in `data/dashboards`.
+pub const BUILT_IN: &[(&str, &str)] = crate::built_in::BUILT_IN_DASHBOARDS;
+
+/// Example dashboards to copy into `~/.config/hikari/dashboards/`: a strip
+/// docked on a screen's edge, and a floating panel with the voice. Not
+/// loaded unless copied; tests use them for the docked modes.
+pub const EXAMPLES: &[(&str, &str)] = &[
+    ("sidebar", include_str!("../data/examples/dashboards/sidebar.toml")),
+    ("voice-panel", include_str!("../data/examples/dashboards/voice-panel.toml")),
 ];
+
+/// [`EXAMPLES`] as user files, for [`Dashboards::from_sources`].
+pub fn examples() -> Vec<(String, String)> {
+    EXAMPLES.iter().map(|(id, text)| (id.to_string(), text.to_string())).collect()
+}
 
 /// The dashboard used when nothing else is assigned.
 pub const DEFAULT: &str = "main-hud";
@@ -66,68 +74,18 @@ pub enum Show {
     Always,
 }
 
-/// What a widget shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WidgetKind {
-    /// The time.
-    Clock,
-    /// The date.
-    Date,
-    /// "Good evening, Liam".
-    Greeting,
-    /// A ruler showing how far through the day it is.
-    Day,
-    /// The voice orb, its state and the level bars. Dormant unless this
-    /// dashboard has the voice.
-    Orb,
-    /// What was said, newest at the bottom.
-    Transcript,
-    /// Commands matching what is being said.
-    Suggestions,
-    /// Which monitor this is.
-    Screen,
-}
-
-impl WidgetKind {
-    pub const ALL: &[WidgetKind] = &[
-        WidgetKind::Clock,
-        WidgetKind::Date,
-        WidgetKind::Greeting,
-        WidgetKind::Day,
-        WidgetKind::Orb,
-        WidgetKind::Transcript,
-        WidgetKind::Suggestions,
-        WidgetKind::Screen,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            WidgetKind::Clock => "clock",
-            WidgetKind::Date => "date",
-            WidgetKind::Greeting => "greeting",
-            WidgetKind::Day => "day",
-            WidgetKind::Orb => "orb",
-            WidgetKind::Transcript => "transcript",
-            WidgetKind::Suggestions => "suggestions",
-            WidgetKind::Screen => "screen",
-        }
-    }
-
-    /// Shows the conversation, so only on the dashboard that has the voice.
-    pub fn needs_voice(self) -> bool {
-        matches!(self, WidgetKind::Transcript | WidgetKind::Suggestions)
-    }
-}
-
 /// One widget on the grid: its top-left cell and how many cells it spans.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Widget {
-    pub kind: WidgetKind,
+    /// A name from [`crate::widgets::CATALOG`].
+    pub kind: String,
     pub at: [u8; 2],
     #[serde(default = "one_by_one")]
     pub size: [u8; 2],
+    /// Settings for this widget alone, such as a world clock's cities.
+    #[serde(default)]
+    pub settings: BTreeMap<String, String>,
 }
 
 fn one_by_one() -> [u8; 2] {
@@ -141,6 +99,8 @@ pub struct Dashboard {
     /// From the file name; set on loading.
     pub id: String,
     pub name: String,
+    /// One line on what it shows, for `hikari dashboards`.
+    pub description: String,
     pub mode: Mode,
     /// The edge a sidebar or panel sits on.
     pub edge: Edge,
@@ -164,6 +124,7 @@ impl Default for Dashboard {
         Self {
             id: String::new(),
             name: String::new(),
+            description: String::new(),
             mode: Mode::Fullscreen,
             edge: Edge::Right,
             size: 0,
@@ -212,6 +173,13 @@ impl Dashboard {
             };
         }
         d.widgets.retain(|w| {
+            if crate::widgets::find(&w.kind).is_none() {
+                warnings.push(format!(
+                    "dashboard `{id}`: there is no widget called `{}` (see `hikari dashboards --widgets`); left out",
+                    w.kind
+                ));
+                return false;
+            }
             let fits = w.size[0] > 0
                 && w.size[1] > 0
                 && u16::from(w.at[0]) + u16::from(w.size[0]) <= u16::from(cols)
@@ -219,9 +187,7 @@ impl Dashboard {
             if !fits {
                 warnings.push(format!(
                     "dashboard `{id}`: the {} widget at {:?} size {:?} does not fit its {cols}×{rows} grid; left out",
-                    w.kind.name(),
-                    w.at,
-                    w.size
+                    w.kind, w.at, w.size
                 ));
             }
             fits
@@ -234,7 +200,7 @@ impl Dashboard {
 
     /// Whether this dashboard shows the voice orb when it has the voice.
     pub fn can_have_voice(&self) -> bool {
-        self.orb && (self.layout == Layout::Core || self.widgets.iter().any(|w| w.kind == WidgetKind::Orb))
+        self.orb && (self.layout == Layout::Core || self.widgets.iter().any(|w| w.kind == "orb"))
     }
 }
 
@@ -302,8 +268,11 @@ mod tests {
         let all = Dashboards::from_sources(&[]);
         assert!(all.warnings.is_empty(), "{:?}", all.warnings);
         assert!(all.get(DEFAULT).unwrap().can_have_voice());
-        assert_eq!(all.get("sidebar").unwrap().mode, Mode::Sidebar);
         assert!(!all.get("minimal-clock").unwrap().can_have_voice());
+        for d in all.all() {
+            assert!(!d.description.is_empty(), "{} has no description", d.id);
+            assert_eq!(d.mode, Mode::Fullscreen, "{} should fill its screen", d.id);
+        }
     }
 
     #[test]
@@ -314,14 +283,15 @@ mod tests {
         assert_eq!(all.get("wall").unwrap().widgets.len(), 1);
         assert_eq!(all.find("the big clock").unwrap().id, "minimal-clock");
         assert_eq!(all.find("Minimal Clock").unwrap().id, "minimal-clock");
-        assert_eq!(all.find("side bar").unwrap().id, "sidebar");
+        assert_eq!(all.find("periodic table").unwrap().id, "periodic-table");
         assert!(all.find("spreadsheet").is_none());
     }
 
     #[test]
     fn mistakes_are_reported() {
         let off_grid = "grid = [4, 4]\n[[widgets]]\nkind = \"clock\"\nat = [3, 3]\nsize = [2, 2]\n";
-        let unknown = "[[widgets]]\nkind = \"weather-radar\"\nat = [0, 0]\n";
+        let unknown =
+            "[[widgets]]\nkind = \"weather-radar\"\nat = [0, 0]\n[[widgets]]\nkind = \"clock\"\nat = [1, 0]\n";
         let typo = "mod = \"sidebar\"\n";
         let all = Dashboards::from_sources(&[
             ("a".into(), off_grid.into()),
@@ -329,9 +299,11 @@ mod tests {
             ("c".into(), typo.into()),
         ]);
         assert!(all.get("a").unwrap().widgets.is_empty());
-        assert!(all.get("b").is_none() && all.get("c").is_none());
+        // An unknown widget is left out; the rest of the dashboard stays.
+        assert_eq!(all.get("b").unwrap().widgets.len(), 1);
+        assert!(all.get("c").is_none());
         let text = all.warnings.join("\n");
-        assert!(text.contains("does not fit") && text.contains("`b`") && text.contains("`c`"), "{text}");
+        assert!(text.contains("does not fit") && text.contains("weather-radar") && text.contains("`c`"), "{text}");
 
         // A panel goes at the bottom unless told otherwise; only a wrong edge warns.
         let quiet = Dashboards::from_sources(&[("p".into(), "mode = \"panel\"\nlayout = \"core\"\n".into())]);

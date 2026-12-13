@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn docked_windows_hug_their_edge() {
-        let all = Dashboards::from_sources(&[]);
+        let all = Dashboards::from_sources(&hikari_core::dashboard::examples());
         let s = screen();
         // 380 logical pixels at a text scale of 2.
         let r = rect(all.get("sidebar").unwrap(), &s, 2.0);

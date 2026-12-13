@@ -17,7 +17,9 @@ clap.workspace = true
 futures.workspace = true
 hikari-core.workspace = true
 hikari-display.workspace = true
+hikari-widgets.workspace = true
 iced.workspace = true
+iced_renderer.workspace = true
 jiff.workspace = true
 png.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }

@@ -1,0 +1,32 @@
+# Today: the headlines, this date in history, what people are reading, and
+# your own day with Hikari. The news comes from Wikipedia once a day; set
+# `today.online = false` in hikari.toml to keep it offline.
+name = "Today"
+description = "Today's headlines, this day in history, and your day so far"
+mode = "fullscreen"
+grid = [24, 14]
+
+[[widgets]]
+kind = "today"
+at = [0, 0]
+size = [24, 3]
+
+[[widgets]]
+kind = "news"
+at = [0, 3]
+size = [8, 11]
+
+[[widgets]]
+kind = "on-this-day"
+at = [8, 3]
+size = [8, 11]
+
+[[widgets]]
+kind = "your-day"
+at = [16, 3]
+size = [8, 7]
+
+[[widgets]]
+kind = "most-read"
+at = [16, 10]
+size = [8, 4]

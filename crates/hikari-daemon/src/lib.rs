@@ -15,6 +15,7 @@ pub mod sound_server;
 pub mod state;
 pub mod suggest;
 pub mod supervisor;
+pub mod today;
 pub mod voice;
 
 use hikari_core::paths::Paths;
@@ -41,7 +42,8 @@ pub struct Options {
     pub visible: Option<bool>,
     /// Detect the system (off in tests, which pass a profile instead).
     pub detect: bool,
-    /// Allow network lookups during detection (IP geolocation).
+    /// Allow network lookups: IP geolocation during detection, and the Today
+    /// dashboard's daily Wikipedia feed.
     pub network: bool,
     /// Start the speech worker (when `voice.enabled`).
     pub voice: bool,
@@ -92,6 +94,10 @@ pub async fn run(opts: Options, profile: Option<SystemProfile>) -> anyhow::Resul
         tokio::spawn(hotplug(daemon.clone(), host.clone()));
     }
     tokio::spawn(watch_files(daemon.clone()));
+    daemon.log_day(hikari_core::today::DayKind::Started, "Hikari started");
+    if opts.network {
+        tokio::spawn(today::keep_feed(daemon.clone()));
+    }
     if opts.voice {
         tokio::spawn(watch_music(daemon.clone()));
     }

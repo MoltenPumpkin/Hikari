@@ -14,6 +14,8 @@ grid = "#7cc6ff"
 warning = "#ffc04d"
 critical = "#ff5468"
 claude = "#a990ff"
+# Category colours, e.g. the families of the periodic table.
+series = ["#ff9b85", "#ffd27a", "#7cc6ff", "#a9b8ff", "#9fe8d8", "#eef7ff", "#ff8fb6", "#c4a8ff", "#6fe3ff", "#ffb3e0"]
 
 [fonts]
 sans = "Jost*"

@@ -434,8 +434,42 @@ impl Daemon {
                     format!("Showing the numbers on all {n} monitors.")
                 }))
             }
+            MonitorAction::Focus { dashboard } => self.focus(dashboard.as_deref()).map(Done::Said),
             other => self.change_layout(other).map(Done::Said),
         }
+    }
+
+    /// Show a dashboard in the HUD's place, or go back to the HUD.
+    fn focus(&self, words: Option<&str>) -> Result<String, String> {
+        let said = {
+            let mut inner = self.lock();
+            if let ShellStatus::Off(reason) | ShellStatus::Failed(reason) = &inner.shell {
+                return Err(format!("I can't show anything on screen: {reason}"));
+            }
+            let d = words.map(|w| find_dashboard(&inner, w)).transpose()?.cloned();
+            // The HUD itself, or one that brings its own voice, is shown as it is.
+            let d = d.filter(|d| d.layout != hikari_core::dashboard::Layout::Core);
+            let said = match &d {
+                Some(d) if inner.visible && inner.focus.as_ref().is_some_and(|f| f.id == d.id) => {
+                    format!("The {} is up.", d.name)
+                }
+                Some(d) => format!("Here's the {}.", d.name),
+                None if inner.focus.is_none() && inner.visible => "This is the HUD.".to_string(),
+                None => String::new(),
+            };
+            let d = d.map(|mut d| {
+                // It takes the HUD's place, so it fills the monitor too.
+                d.mode = hikari_core::dashboard::Mode::Fullscreen;
+                Box::new(d)
+            });
+            if d != inner.focus {
+                inner.focus = d.clone();
+                self.broadcast(ToShell::Focus(d));
+            }
+            said
+        };
+        self.set_visible(true);
+        Ok(said)
     }
 
     /// The same, for saying out loud.
@@ -584,7 +618,9 @@ impl Daemon {
                     format!("{} is called \"{name}\" now.", capitalise(&before))
                 }
             }
-            MonitorAction::List | MonitorAction::Identify => unreachable!("handled by monitors()"),
+            MonitorAction::List | MonitorAction::Identify | MonitorAction::Focus { .. } => {
+                unreachable!("handled by monitors()")
+            }
         };
         let path = self.paths.monitors_file();
         if let Err(e) = Paths::ensure(&self.paths.config).and_then(|()| config.save(&path)) {

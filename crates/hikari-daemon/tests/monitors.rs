@@ -47,7 +47,13 @@ fn paths(dir: &Path) -> Paths {
 }
 
 fn daemon(dir: &Path, monitors: Vec<Monitor>) -> Arc<Daemon> {
-    Arc::new(Daemon::new(paths(dir), profile(monitors), Some(true)))
+    // The docked example dashboards, as if the user had copied them in.
+    let p = paths(dir);
+    std::fs::create_dir_all(p.dashboards()).unwrap();
+    for (id, text) in hikari_core::dashboard::EXAMPLES {
+        std::fs::write(p.dashboards().join(format!("{id}.toml")), text).unwrap();
+    }
+    Arc::new(Daemon::new(p, profile(monitors), Some(true)))
 }
 
 fn act(d: &Arc<Daemon>, action: MonitorAction) -> Result<String, String> {
@@ -196,4 +202,44 @@ async fn monitors_coming_and_going() {
     assert_eq!(t[0].title, "New monitor: Samsung TV");
     assert_eq!(t[0].screen.as_ref().unwrap().id, "SAM-3");
     assert!(t[0].body.contains("monitor 3"), "{}", t[0].body);
+}
+
+#[tokio::test]
+async fn showing_a_dashboard_takes_the_huds_place_until_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = daemon(dir.path(), vec![laptop(), big()]);
+    let (_, mut rx) = d.subscribe();
+    let said = act(&d, MonitorAction::Focus { dashboard: Some("periodic table".into()) }).unwrap();
+    assert_eq!(said, "Here's the Periodic table.");
+    let mut focus = None;
+    while let Ok(msg) = rx.try_recv() {
+        if let ToShell::Focus(f) = msg {
+            focus = Some(f);
+        }
+    }
+    let shown = focus.expect("a focus message").expect("a dashboard");
+    assert_eq!(shown.id, "periodic-table");
+
+    // Unknown names list what there is; the HUD itself means going back.
+    let e = act(&d, MonitorAction::Focus { dashboard: Some("weather".into()) }).unwrap_err();
+    assert!(e.contains("Periodic table"), "{e}");
+    act(&d, MonitorAction::Focus { dashboard: Some("main hud".into()) }).unwrap();
+    let mut last = None;
+    while let Ok(msg) = rx.try_recv() {
+        if let ToShell::Focus(f) = msg {
+            last = Some(f);
+        }
+    }
+    assert_eq!(last, Some(None));
+
+    // Hiding the HUD drops the focus, so it opens as the HUD next time.
+    act(&d, MonitorAction::Focus { dashboard: Some("system".into()) }).unwrap();
+    d.set_visible(false);
+    let mut last = None;
+    while let Ok(msg) = rx.try_recv() {
+        if let ToShell::Focus(f) = msg {
+            last = Some(f);
+        }
+    }
+    assert_eq!(last, Some(None));
 }

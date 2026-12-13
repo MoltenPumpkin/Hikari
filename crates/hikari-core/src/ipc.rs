@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -218,6 +218,9 @@ pub enum MonitorAction {
     SaveProfile { name: String },
     /// Give a monitor a name to call it by.
     Name { monitor: String, name: String },
+    /// Show a dashboard in the HUD's place on the voice's monitor (opening
+    /// the HUD); `None` goes back to the HUD.
+    Focus { dashboard: Option<String> },
 }
 
 /// What `hikari monitors` prints.
@@ -394,6 +397,11 @@ pub enum ToShell {
     /// What the speakers are playing right now, about 15 times a second
     /// while the HUD is shown and music plays.
     MediaLevels(MediaLevels),
+    /// Show this dashboard in place of the HUD on the monitor with the
+    /// voice ("show the periodic table"); `None` goes back to the HUD.
+    Focus(Option<Box<crate::dashboard::Dashboard>>),
+    /// The news, history and your day, for the Today widgets.
+    Today(Box<crate::today::Today>),
     /// Exit cleanly (the daemon is stopping).
     Quit,
 }
@@ -462,6 +470,75 @@ pub struct ShellSetup {
     /// What Hikari calls the user.
     pub user_name: String,
     pub on_battery: bool,
+    /// About this computer, for the system widgets.
+    pub machine: Machine,
+    /// Where you are, for daylight and the globe.
+    pub place: Option<Place>,
+}
+
+/// About this computer, from detection.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Machine {
+    pub hostname: String,
+    /// "Linux Mint 22.3"
+    pub os: String,
+    pub kernel: String,
+    pub desktop: String,
+    /// "13th Gen Intel Core i5-1334U"
+    pub cpu: String,
+    pub cores: u32,
+    pub threads: u32,
+    pub max_mhz: u32,
+    pub memory_bytes: u64,
+    pub gpus: Vec<String>,
+    /// Model and size of each disk.
+    pub disks: Vec<String>,
+}
+
+impl Machine {
+    pub fn from_profile(p: &crate::profile::SystemProfile) -> Self {
+        let hostname =
+            std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default();
+        let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+        Machine {
+            hostname,
+            os: if p.os.pretty_name.is_empty() { p.os.name.clone() } else { p.os.pretty_name.clone() },
+            kernel: p.os.kernel.clone(),
+            desktop: p.session.desktop.clone().unwrap_or_default(),
+            cpu: p.cpu.model.clone(),
+            cores: p.cpu.physical_cores,
+            threads: p.cpu.logical_cpus,
+            max_mhz: p.cpu.max_mhz.unwrap_or(0),
+            memory_bytes: p.memory.total_bytes,
+            gpus: p.gpus.iter().map(|g| g.name.clone().unwrap_or_else(|| g.driver.clone())).collect(),
+            disks: p
+                .disks
+                .iter()
+                .filter(|d| !d.removable)
+                .map(|d| match &d.model {
+                    Some(m) => format!("{m} · {:.0} GB", gib(d.total_bytes) * 1.073_741_824),
+                    None => format!("{} · {:.0} GB", d.mount, gib(d.total_bytes) * 1.073_741_824),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Place {
+    pub fn from_profile(p: &crate::profile::SystemProfile) -> Option<Self> {
+        let l = p.location.as_ref()?;
+        let name = [l.city.as_deref(), l.country.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        Some(Place { lat: l.latitude, lon: l.longitude, name })
+    }
+}
+
+/// A place on the Earth.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub lat: f64,
+    pub lon: f64,
+    /// "Bristol, United Kingdom", or empty.
+    pub name: String,
 }
 
 /// One dashboard on one monitor.
@@ -669,6 +746,8 @@ mod tests {
             clock: ClockFacts { clock_24h: false, timezone: "America/Denver".into(), language: "en-US".into() },
             user_name: "Liam".into(),
             on_battery: false,
+            machine: Machine { hostname: "satori".into(), cores: 10, threads: 12, ..Default::default() },
+            place: Some(Place { lat: 39.7, lon: -105.0, name: "Denver".into() }),
         }
     }
 

@@ -954,7 +954,8 @@ impl Commands {
                 Response::quiet().effect(Effect::MoveHud(target))
             }
             "monitors.identify" | "monitors.list" | "dashboard.assign" | "dashboard.remove" | "dashboard.clear"
-            | "profile.use" | "profile.auto" | "profile.save" | "monitors.name" => {
+            | "profile.use" | "profile.auto" | "profile.save" | "monitors.name" | "dashboard.show"
+            | "dashboard.back" => {
                 use hikari_core::ipc::MonitorAction;
                 let name = |slot: &str| match m.slot(slot) {
                     Some(Value::Name(v) | Value::Text(v)) => Some(v.clone()),
@@ -972,6 +973,8 @@ impl Commands {
                     "monitors.identify" => MonitorAction::Identify,
                     "monitors.list" => MonitorAction::List,
                     "dashboard.assign" => MonitorAction::Assign { dashboard: dashboard()?, monitor: monitor()? },
+                    "dashboard.show" => MonitorAction::Focus { dashboard: Some(dashboard()?) },
+                    "dashboard.back" => MonitorAction::Focus { dashboard: None },
                     "dashboard.remove" => MonitorAction::Clear {
                         monitor: name("monitor").unwrap_or_default(),
                         dashboard: Some(dashboard()?),
