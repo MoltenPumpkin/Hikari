@@ -69,11 +69,18 @@ now; Hikari registers the shortcut itself in phase 9. Shortcuts read PATH at
 login, so until you next log in use the full path, `~/.local/bin/hikari toggle`
 (written out, e.g. `/home/you/.local/bin/hikari toggle`).
 
+You can also just say so: "minimize" (or "hide", "go away") puts the HUD away,
+and "switch monitors" moves it to your other screen. "Move to the left
+monitor", "monitor 2", "laptop screen", "external monitor" and "come here"
+(the monitor your mouse is on) work too. A moved HUD stays put until you hide
+it; next time it opens where your mouse is again.
+
 | Command | What it does |
 |---|---|
 | `hikari start` / `hikari stop` | Start or stop Hikari (`--hidden` starts without showing the HUD) |
 | `hikari status` | Whether the service and the UI are running, which monitor the HUD uses, warnings |
 | `hikari show` / `hide` / `toggle` | Show or hide the HUD; `show` and `toggle` start Hikari if needed |
+| `hikari move` | Move the HUD to the next monitor; or `left`, `right`, `here` (under the mouse), `laptop`, `external`, or a number counting from the left (X11) |
 | `hikari theme` | List themes; `hikari theme arctic` switches and saves (`--session` to not save) |
 | `hikari demo` | A 20-second run through every orb state |
 | `hikari orb listening` | Set the orb by hand: `idle`, `listening`, `thinking`, `speaking`; add `--claude` for Claude's colour |
@@ -112,8 +119,10 @@ it).
 Several requests can share one sentence. Anything that is hard to undo
 (shutting down, restarting, logging out) is always confirmed first, and for a
 few seconds after a question "yes", "no", "skip" and "cancel" work without
-saying "Hikari" again. Saying "Hikari" while it is talking interrupts it;
-"Hikari, stop" silences a ringing alarm. Everything runs on your machine;
+saying "Hikari" again. Saying "Hikari" while it is talking interrupts it, and
+with the HUD on screen so do "stop", "cancel", "be quiet", "shut up",
+"enough", "never mind" and "hush" on their own. With the HUD hidden it takes
+"Hikari, stop", which also silences a ringing alarm. Everything runs on your machine;
 nothing you say leaves it.
 
 | Command | What it does |
@@ -126,7 +135,7 @@ nothing you say leaves it.
 | `hikari mics` | List microphones, for `voice.microphone` |
 | `hikari voice` | Load every speech model and report how long each takes (`--mic` for a live microphone test showing the level, the wake word and what was heard; `--transcribe file.wav`; `--speak "text"`) |
 
-The 72 built-in commands cover the time and date, time zones, timers, alarms,
+The 79 built-in commands cover the time and date, time zones, timers, alarms,
 reminders, a stopwatch, arithmetic and unit conversion, volume and the
 microphone, media playback, screen brightness, battery, CPU, memory, disk and
 temperature, opening, closing and switching apps, network status, power

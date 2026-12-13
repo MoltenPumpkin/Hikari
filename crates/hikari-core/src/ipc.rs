@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -193,6 +193,50 @@ pub enum Request {
     Commands {
         query: Option<String>,
     },
+    /// Show the HUD on another monitor.
+    MoveHud(MoveTarget),
+}
+
+/// Which monitor to move the HUD to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveTarget {
+    /// The next monitor, left to right, wrapping round.
+    Next,
+    Left,
+    Right,
+    /// The monitor under the mouse pointer.
+    Here,
+    /// Monitor `n`, counting from 1 left to right.
+    Number(u32),
+    /// The laptop's own screen.
+    Internal,
+    /// A monitor plugged in, not the laptop's own screen.
+    External,
+}
+
+impl std::str::FromStr for MoveTarget {
+    type Err = String;
+
+    /// `next`, `left`, `right`, `here`, `laptop`, `external` or a number.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s.trim().to_lowercase().as_str() {
+            "" | "next" | "other" => Self::Next,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "here" | "pointer" | "cursor" | "mouse" => Self::Here,
+            "laptop" | "internal" | "builtin" | "built-in" => Self::Internal,
+            "external" => Self::External,
+            n => match n.parse::<u32>() {
+                Ok(n) if n > 0 => Self::Number(n),
+                _ => {
+                    return Err(format!(
+                        "`{s}` is not a monitor: use next, left, right, here, laptop, external or a number"
+                    ));
+                }
+            },
+        })
+    }
 }
 
 /// Hikari's answer to something said or typed.
@@ -286,6 +330,8 @@ pub enum ToShell {
     Transcript(Vec<TranscriptLine>),
     /// What is being said right now; `None` when nobody is speaking.
     Live(Option<Live>),
+    /// Show the HUD on this monitor from now until it is next hidden.
+    MoveTo(Screen),
     /// Exit cleanly (the daemon is stopping).
     Quit,
 }
@@ -297,6 +343,8 @@ pub enum FromShell {
     Dismissed,
     /// Something went wrong that the daemon should log.
     Problem(String),
+    /// The HUD is now on this monitor (its `Screen::id`), or closed (`None`).
+    OnScreen(Option<String>),
 }
 
 /// What the UI draws with.

@@ -79,6 +79,9 @@ pub struct App {
     current: Option<Screen>,
     /// The window is closing only to reopen on another monitor.
     reopening: bool,
+    /// A monitor asked for by name ("switch monitors"), used until the HUD is
+    /// next hidden.
+    chosen: Option<Screen>,
     screenshot_taken: bool,
 }
 
@@ -110,6 +113,7 @@ impl App {
             placed_on: None,
             current: None,
             reopening: false,
+            chosen: None,
             screenshot_taken: false,
             opts,
         };
@@ -165,6 +169,9 @@ impl App {
     /// output), else the configured one.
     fn target_screen(&self) -> Option<Screen> {
         let setup = self.setup.as_ref()?;
+        if let Some(s) = &self.chosen {
+            return Some(s.clone());
+        }
         if self.opts.preview.is_none() && self.follows_cursor() && self.is_x11() {
             match hikari_display::x11::screen_under_pointer(&setup.screens) {
                 Ok(Some(s)) => return Some(s),
@@ -211,6 +218,12 @@ impl App {
         self.reveal = 0.0;
         self.still.clear();
         open.map(Message::Opened)
+    }
+
+    fn tell(&self, msg: FromShell) {
+        if let Some(o) = &self.outbox {
+            o.send(msg);
+        }
     }
 
     fn hide(&mut self, tell_daemon: bool) {
@@ -262,6 +275,7 @@ impl App {
             Message::RawId(raw) => {
                 let Some(screen) = self.current.clone() else { return Task::none() };
                 self.placed_on = Some(screen.clone());
+                self.tell(FromShell::OnScreen(Some(screen.id.clone())));
                 // Placement waits on the window manager, so keep it off the async threads.
                 let place = move || hikari_display::x11::place_fullscreen(raw, &screen);
                 Task::perform(
@@ -291,6 +305,9 @@ impl App {
                     if std::mem::take(&mut self.reopening) {
                         return self.sync_window();
                     }
+                    // Hidden: next time, open where the settings say.
+                    self.chosen = None;
+                    self.tell(FromShell::OnScreen(None));
                     if self.opts.preview.is_some() {
                         return iced::exit();
                     }
@@ -336,7 +353,7 @@ impl App {
                             .any(|s| (s.x, s.y, s.width_px, s.height_px) == (p.x, p.y, p.width_px, p.height_px))
                     })
                 } else {
-                    self.placed_on.as_ref() != setup.screen.as_ref()
+                    self.placed_on.as_ref() != self.chosen.as_ref().or(setup.screen.as_ref())
                 };
                 self.zone = clock::zone(&setup.clock);
                 self.setup = Some(*setup);
@@ -365,6 +382,25 @@ impl App {
             ToShell::Caption(c) => {
                 self.caption = c;
                 Task::none()
+            }
+            ToShell::MoveTo(screen) => {
+                let here = self.placed_on.as_ref().is_some_and(|p| p.id == screen.id);
+                self.chosen = Some(screen);
+                match self.window {
+                    // Window managers ignore moves of fullscreen windows: reopen there.
+                    Some(id) if !here && self.placed_on.is_some() => {
+                        self.reopening = true;
+                        window::close(id)
+                    }
+                    Some(_) => {
+                        // Still opening: place it on the chosen monitor instead.
+                        if self.placed_on.is_none() {
+                            self.current = self.chosen.clone();
+                        }
+                        Task::none()
+                    }
+                    None => self.sync_window(),
+                }
             }
             ToShell::Transcript(lines) => {
                 self.transcript = lines;

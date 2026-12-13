@@ -9,8 +9,50 @@ examples = ["show the hud", "open the dashboard", "show yourself", "bring up the
 [[command]]
 id = "hud.hide"
 summary = "Hide the HUD"
-phrases = ["hide [the] (hud|dashboard|interface|display)", "close [the] (hud|dashboard)", "go away", "dismiss", "hide [yourself]", "(get|go) out of [the|my] way"]
-examples = ["hide the hud", "close the dashboard", "go away", "hide"]
+phrases = ["hide [the] (hud|dashboard|interface|display|screen|window)", "(minimize|minimise) [yourself|it|this|that]", "(minimize|minimise) [the] (hud|dashboard|interface|display|screen|window)", "close [the] (hud|dashboard|interface|window)", "close [yourself|it|this]", "go away", "dismiss", "hide [yourself|it|this|away]", "(get|go) out of [the|my] way", "put [yourself] away", "(go|get) back to (my|the) (desktop|work)", "show [me] [my|the] desktop"]
+examples = ["minimize", "minimise yourself", "hide", "hide the hud", "close the dashboard", "go away", "close", "show me my desktop"]
+
+[[command]]
+id = "hud.move"
+summary = "Move the HUD to the next monitor"
+phrases = ["(switch|change|swap) (monitor|monitors|screen|screens|display|displays)", "(move|go|switch|jump|swap) [over] to [the] (other|next) (monitor|screen|display|one)", "[the] (other|next) (monitor|screen|display)", "move [the] (hud|dashboard|yourself) [over]", "move [the] (hud|dashboard|yourself) [over] to [the] (other|next) (monitor|screen|display)", "move over"]
+examples = ["switch monitors", "move to the other screen", "next monitor", "move the hud", "switch screens", "other monitor"]
+
+[[command]]
+id = "hud.move_left"
+summary = "Move the HUD to the monitor on the left"
+phrases = ["(move|go|switch|jump) [over] [to] [the] left [monitor|screen|display|one]", "[the] left (monitor|screen|display)", "move [the] (hud|dashboard|yourself) [over] [to] [the] left [monitor|screen|display]"]
+examples = ["move to the left monitor", "go left", "left screen", "move the hud to the left"]
+
+[[command]]
+id = "hud.move_right"
+summary = "Move the HUD to the monitor on the right"
+phrases = ["(move|go|switch|jump) [over] [to] [the] right [monitor|screen|display|one]", "[the] right (monitor|screen|display)", "move [the] (hud|dashboard|yourself) [over] [to] [the] right [monitor|screen|display]"]
+examples = ["move to the right monitor", "go right", "right screen", "move the hud to the right"]
+
+[[command]]
+id = "hud.move_here"
+summary = "Move the HUD to the monitor under the mouse"
+phrases = ["come [over] here", "(move|go) [over] here", "(show|put|move) [the] (hud|dashboard|yourself) [over] here", "over here", "(move|go) to [where] [my|the] (mouse|cursor|pointer) [is]"]
+examples = ["come here", "move over here", "over here", "move to my mouse"]
+
+[[command]]
+id = "hud.move_to"
+summary = "Move the HUD to monitor 1, 2, ..."
+phrases = ["(move|go|switch|jump) to (monitor|screen|display) [number] {number}", "(monitor|screen|display) [number] {number}", "(move|put|show) [the] (hud|dashboard|yourself) (on|to) (monitor|screen|display) [number] {number}"]
+examples = ["move to monitor 2", "screen 1", "go to display 2", "put the hud on screen 2"]
+
+[[command]]
+id = "hud.move_laptop"
+summary = "Move the HUD to the laptop's screen"
+phrases = ["(move|go|switch|jump) [over] to [the|my] (laptop|built in|internal) [monitor|screen|display]", "[the|my] (laptop|built in|internal) (monitor|screen|display)", "(move|put|show) [the] (hud|dashboard|yourself) (on|to) [the|my] (laptop|built in|internal) [monitor|screen|display]"]
+examples = ["move to the laptop screen", "laptop screen", "go to the built in display", "switch to my laptop"]
+
+[[command]]
+id = "hud.move_external"
+summary = "Move the HUD to the external monitor"
+phrases = ["(move|go|switch|jump) [over] to [the|my] (external|big|main|desktop) (monitor|screen|display)", "[the|my] (external|big) (monitor|screen|display)", "(move|put|show) [the] (hud|dashboard|yourself) (on|to) [the|my] (external|big|main) (monitor|screen|display)"]
+examples = ["move to the external monitor", "big screen", "go to the external display", "show the hud on the big screen"]
 
 [[command]]
 id = "theme.set"

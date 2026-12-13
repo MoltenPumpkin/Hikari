@@ -116,3 +116,28 @@ fn slots_are_parsed() {
     let m = best("set an alarm for 7 am");
     assert_eq!(m.phrase, "set an alarm for 7 am");
 }
+
+#[test]
+fn hud_phrases_leave_neighbours_alone() {
+    let one = |text: &str| {
+        let r = route(text);
+        assert_eq!(r.len(), 1, "{text}: {r:?}");
+        (r[0].0.clone(), r[0].1)
+    };
+    for (text, id) in [
+        ("minimize", "hud.hide"),
+        ("Hikari, minimize yourself", "hud.hide"),
+        ("switch monitors", "hud.move"),
+        ("move to the other monitor", "hud.move"),
+        ("move to monitor 2", "hud.move_to"),
+        ("move to the laptop screen", "hud.move_laptop"),
+        ("come here", "hud.move_here"),
+        ("close firefox", "app.close"),
+        ("switch to firefox", "app.focus"),
+        ("set the screen brightness to 50 percent", "brightness.set"),
+        ("go to sleep", "power.sleep"),
+        ("lock the screen", "power.lock"),
+    ] {
+        assert_eq!(one(text), (id.to_string(), Level::High), "{text}");
+    }
+}

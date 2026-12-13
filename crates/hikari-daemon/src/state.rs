@@ -5,8 +5,8 @@ use hikari_commands::Context;
 use hikari_commands::schedule::Schedule;
 use hikari_core::config::{self, Config};
 use hikari_core::ipc::{
-    Caption, CaptionKind, ClockFacts, Live, Reply, Request, SessionFacts, ShellSetup, ShellStatus, Speaker, Status,
-    ThemeSummary, ToShell, TranscriptLine, VoicePhase, VoiceState,
+    Caption, CaptionKind, ClockFacts, Live, MoveTarget, Reply, Request, SessionFacts, ShellSetup, ShellStatus, Speaker,
+    Status, ThemeSummary, ToShell, TranscriptLine, VoicePhase, VoiceState,
 };
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
@@ -36,6 +36,8 @@ pub struct Inner {
     pub setup: ShellSetup,
     pub setup_warnings: Vec<String>,
     pub demo: Option<AbortHandle>,
+    /// The monitor the HUD is on (`Screen::id`), as the shell last reported.
+    pub hud_screen: Option<String>,
 }
 
 pub struct Daemon {
@@ -71,6 +73,7 @@ impl Daemon {
             setup: placeholder_setup(),
             setup_warnings: Vec::new(),
             demo: None,
+            hud_screen: None,
         };
         let (setup, warnings) = build_setup(&inner);
         inner.setup = setup;
@@ -179,6 +182,48 @@ impl Daemon {
         if changed {
             self.sync_attention();
         }
+    }
+
+    /// Show the HUD on the monitor `target` names. Returns the monitor's name,
+    /// or why it cannot move.
+    pub fn move_hud(&self, target: MoveTarget) -> Result<String, String> {
+        let (setup, visible, on, shell) = {
+            let inner = self.lock();
+            (inner.setup.clone(), inner.visible, inner.hud_screen.clone(), inner.shell.clone())
+        };
+        if let ShellStatus::Off(reason) | ShellStatus::Failed(reason) = shell {
+            return Err(format!("The HUD cannot be shown: {reason}"));
+        }
+        if setup.session.display_server != "x11" {
+            return Err("I can only move the HUD between monitors on X11 for now.".into());
+        }
+        let screens = &setup.screens;
+        let pointer = || match hikari_display::x11::screen_under_pointer(screens) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::debug!("{e}");
+                None
+            }
+        };
+        // Where the HUD is, or where it would open.
+        let current = on.as_deref().filter(|_| visible).and_then(|id| screens.iter().find(|s| s.id == id)).cloned();
+        let current = current.or_else(|| {
+            if hikari_display::follows_cursor(&setup.ui.monitor) { pointer() } else { None }.or(setup.screen.clone())
+        });
+        let screen = match target {
+            MoveTarget::Here => pointer().ok_or("I can't tell where the mouse pointer is.")?,
+            _ => crate::monitors::pick(screens, current.as_ref(), target)?,
+        };
+        tracing::info!("moving the HUD to {} ({})", screen.label, screen.connector);
+        let name = screen.label.clone();
+        self.broadcast(ToShell::MoveTo(screen));
+        self.set_visible(true);
+        Ok(name)
+    }
+
+    /// The shell says which monitor the HUD is on.
+    pub fn set_hud_screen(&self, id: Option<String>) {
+        self.lock().hud_screen = id;
     }
 
     /// Whether Hikari treats everything said as a request: the HUD is showing,
@@ -400,6 +445,10 @@ impl Daemon {
                 let _ = self.shutdown.send(true);
                 Reply::Done("Hikari is stopping".into())
             }
+            Request::MoveHud(target) => match self.move_hud(target) {
+                Ok(name) => Reply::Done(format!("HUD moved to {name}")),
+                Err(e) => Reply::Failed(e),
+            },
             Request::Say { .. }
             | Request::Speak { .. }
             | Request::Listen

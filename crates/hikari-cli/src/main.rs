@@ -63,6 +63,12 @@ enum Command {
     Hide,
     /// Show or hide the HUD. Bind this to a key, e.g. Super+H.
     Toggle,
+    /// Move the HUD to another monitor: next (the default), left, right,
+    /// here (under the mouse), laptop, external, or a number counting from the left.
+    Move {
+        #[arg(default_value = "next")]
+        to: hikari_core::ipc::MoveTarget,
+    },
     /// Tell Hikari something, as if said after "Hikari": `hikari say what time is it`.
     Say {
         /// The words.
@@ -181,6 +187,7 @@ fn main() -> Result<()> {
             Command::Show => control::visibility(&paths, Request::Show).await,
             Command::Hide => control::visibility(&paths, Request::Hide).await,
             Command::Toggle => control::visibility(&paths, Request::Toggle).await,
+            Command::Move { to } => control::simple(&paths, Request::MoveHud(to)).await,
             Command::Orb { state, claude, level } => control::orb(&paths, state, claude, level).await,
             Command::Caption { text, heard, claude } => control::caption(&paths, text, heard, claude).await,
             Command::Demo => control::simple(&paths, Request::Demo).await,

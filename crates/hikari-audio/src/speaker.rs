@@ -7,9 +7,9 @@ use crate::engine::{Lazy, Synth, level};
 use crate::espeak::split_sentences;
 use crate::protocol::{Event, Sound};
 use crate::sound::{CHIME_RATE, chime};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 enum Job {
@@ -18,7 +18,7 @@ enum Job {
 }
 
 enum Out {
-    Start { id: u64, generation: u64, says_name: bool },
+    Start { id: u64, generation: u64, text: String },
     Audio { generation: u64, samples: Vec<f32>, rate: u32 },
     End { id: u64, generation: u64 },
     Chime { generation: u64, samples: Vec<f32> },
@@ -29,7 +29,8 @@ pub struct Voice {
     jobs: Sender<Job>,
     generation: Arc<AtomicU64>,
     speaking: Arc<AtomicBool>,
-    says_name: Arc<AtomicBool>,
+    /// What is being said, lower case; empty when quiet.
+    saying: Arc<Mutex<String>>,
 }
 
 impl Voice {
@@ -44,7 +45,7 @@ impl Voice {
         let (out_tx, out_rx) = channel();
         let generation = Arc::new(AtomicU64::new(0));
         let speaking = Arc::new(AtomicBool::new(false));
-        let says_name = Arc::new(AtomicBool::new(false));
+        let saying = Arc::new(Mutex::new(String::new()));
         {
             let generation = generation.clone();
             let events = events.clone();
@@ -56,13 +57,13 @@ impl Voice {
         {
             let generation = generation.clone();
             let speaking = speaking.clone();
-            let says_name = says_name.clone();
+            let saying = saying.clone();
             std::thread::Builder::new()
                 .name("playback".into())
-                .spawn(move || play_loop(output, out_rx, generation, speaking, says_name, events))
+                .spawn(move || play_loop(output, out_rx, generation, speaking, saying, events))
                 .expect("spawn playback thread");
         }
-        Self { jobs, generation, speaking, says_name }
+        Self { jobs, generation, speaking, saying }
     }
 
     pub fn speak(&self, id: u64, text: String) {
@@ -86,7 +87,13 @@ impl Voice {
 
     /// True while saying something that contains "Hikari", which must not wake it.
     pub fn says_own_name(&self) -> bool {
-        self.is_speaking() && self.says_name.load(Ordering::SeqCst)
+        self.says("hikari")
+    }
+
+    /// True while saying something that contains `word` (lower case), so that
+    /// hearing it may only be the speaker's echo.
+    pub fn says(&self, word: &str) -> bool {
+        self.is_speaking() && self.saying.lock().unwrap_or_else(|e| e.into_inner()).contains(word)
     }
 }
 
@@ -118,8 +125,7 @@ fn synth_loop(
                 }
             }
             Job::Speak { id, text, generation: g } => {
-                let says_name = text.to_lowercase().contains("hikari");
-                let _ = out.send(Out::Start { id, generation: g, says_name });
+                let _ = out.send(Out::Start { id, generation: g, text: text.to_lowercase() });
                 for sentence in split_sentences(&text) {
                     if !current(g) {
                         break;
@@ -178,7 +184,7 @@ fn play_loop(
     rx: Receiver<Out>,
     generation: Arc<AtomicU64>,
     speaking: Arc<AtomicBool>,
-    says_name: Arc<AtomicBool>,
+    saying: Arc<Mutex<String>>,
     events: Sender<Event>,
 ) {
     let mut stream: Option<(Box<dyn Playback>, u32)> = None;
@@ -206,9 +212,9 @@ fn play_loop(
     while let Ok(msg) = rx.recv() {
         let current = |g: u64| g == generation.load(Ordering::SeqCst);
         match msg {
-            Out::Start { id, generation: g, says_name: name } => {
+            Out::Start { id, generation: g, text } => {
                 interrupted = !current(g);
-                says_name.store(name, Ordering::SeqCst);
+                *saying.lock().unwrap_or_else(|e| e.into_inner()) = text;
                 speaking.store(true, Ordering::SeqCst);
                 let _ = events.send(Event::Speaking { id });
             }
@@ -244,7 +250,7 @@ fn play_loop(
                 }
                 stream = None;
                 speaking.store(false, Ordering::SeqCst);
-                says_name.store(false, Ordering::SeqCst);
+                saying.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 let _ = events.send(Event::Spoke { id, interrupted: cut });
                 interrupted = false;
             }
@@ -350,6 +356,8 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Speaking { id: 7 });
         std::thread::sleep(Duration::from_millis(20));
         assert!(v.says_own_name());
+        // Words it is saying may echo back; others are the user's.
+        assert!(v.says("long sentence") && !v.says("stop"));
         v.hush();
         let seen = until_spoke(&rx, 7);
         assert_eq!(seen.last(), Some(&Event::Spoke { id: 7, interrupted: true }));
@@ -358,6 +366,7 @@ mod tests {
         // The next request plays normally.
         v.speak(8, "Fine.".into());
         assert_eq!(until_spoke(&rx, 8).last(), Some(&Event::Spoke { id: 8, interrupted: false }));
+        assert!(!v.says("fine"), "nothing is said once speech ends");
     }
 
     #[test]

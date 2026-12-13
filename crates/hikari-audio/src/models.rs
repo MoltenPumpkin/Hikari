@@ -12,12 +12,17 @@
 
 use std::path::{Path, PathBuf};
 
-/// The keyword lines for "Hikari", in the wake-word model's BPE tokens.
+/// The keyword lines for "Hikari" and the stop words, in the wake-word
+/// model's BPE tokens.
 ///
 /// The model writes what it hears in English word pieces, and "Hikari" said
 /// aloud comes out several ways, so each common hearing is listed, encoded
 /// with the model's own `bpe.model`. Spellings that begin everyday words
 /// ("he carries") are left out, as they would wake Hikari by mistake.
+///
+/// The stop words ("stop", "cancel", "be quiet", ...) count only while Hikari
+/// is talking and the HUD is shown, to cut it short without saying its name.
+/// Each needs a surer match (`#0.25`) than the name does.
 pub const KEYWORDS: &str = "\
 ▁HI K A RI @HIKARI
 ▁HI ▁K A RI @HIKARI
@@ -29,7 +34,23 @@ pub const KEYWORDS: &str = "\
 ▁HE ▁C AR RY @HIKARI
 ▁I K A RI @HIKARI
 ▁I ▁K A RI @HIKARI
+▁ST O P #0.25 @STOP
+▁CAN CE L #0.25 @CANCEL
+▁QU I ET #0.25 @QUIET
+▁S H U T ▁UP #0.25 @SHUT_UP
+▁EN O UGH #0.25 @ENOUGH
+▁NEVER ▁MIN D #0.25 @NEVER_MIND
+▁HU SH #0.25 @HUSH
 ";
+
+/// The keyword the spotter reports for the wake word; every other keyword in
+/// [`KEYWORDS`] is a stop word.
+pub const WAKE_KEYWORD: &str = "HIKARI";
+
+/// The words a spotted stop keyword stands for ("NEVER_MIND" is "never mind").
+pub fn stop_word(keyword: &str) -> Option<String> {
+    (keyword != WAKE_KEYWORD).then(|| keyword.replace('_', " ").to_lowercase())
+}
 
 /// Whether transcribed `text` begins with something like "Hikari" ("Hi Kari",
 /// "Hey Hikari", "Hekari"), for spotting wake words the spotter missed.

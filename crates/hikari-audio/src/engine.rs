@@ -140,6 +140,9 @@ pub enum Heard {
     Nothing { answer: bool },
     /// Microphone level, 0 to 1.
     Level(f32),
+    /// A stop word ("stop", "cancel", ...) while Hikari spoke with the HUD
+    /// shown: cut it short.
+    Stop(String),
 }
 
 /// Why the ears are recording.
@@ -287,7 +290,21 @@ impl Ears {
         }
         if self.session.is_none() {
             let mute = self.mute_wake;
-            if let Some(d) = self.wake.as_mut().and_then(|w| w.accept(chunk)).filter(|_| !mute) {
+            let spotted = self.wake.as_mut().and_then(|w| w.accept(chunk));
+            // A stop word only counts while Hikari talks with the HUD shown;
+            // otherwise it takes "Hikari, stop".
+            let (stop, wake) = match spotted {
+                Some(d) => match crate::models::stop_word(&d.keyword) {
+                    Some(word) => (Some(word), None),
+                    None => (None, Some(d)),
+                },
+                None => (None, None),
+            };
+            if let Some(word) = stop.filter(|_| self.attend && self.paused) {
+                out.push(Heard::Stop(word));
+                return out;
+            }
+            if let Some(d) = wake.filter(|_| !mute) {
                 let pre = d
                     .samples_after
                     .unwrap_or((self.settings.pre_roll.as_secs_f32() * RATE as f32) as usize)
@@ -377,7 +394,11 @@ pub(crate) mod tests {
     pub struct FakeWake;
     impl WakeWord for FakeWake {
         fn accept(&mut self, s: &[f32]) -> Option<Detection> {
-            (s.first() == Some(&0.77)).then(|| Detection { keyword: "HIKARI".into(), samples_after: Some(0) })
+            match s.first() {
+                Some(&0.77) => Some(Detection { keyword: "HIKARI".into(), samples_after: Some(0) }),
+                Some(&0.66) => Some(Detection { keyword: "STOP".into(), samples_after: Some(0) }),
+                _ => None,
+            }
         }
     }
 
@@ -424,6 +445,30 @@ pub(crate) mod tests {
         let mut v = silence();
         v[0] = 0.77;
         v
+    }
+
+    fn stop_word() -> Vec<f32> {
+        let mut v = silence();
+        v[0] = 0.66;
+        v
+    }
+
+    #[test]
+    fn stop_words_count_only_while_talking_with_the_hud_shown() {
+        let mut e = ears();
+        // Hidden HUD, Hikari talking: "stop" alone does nothing.
+        e.paused = true;
+        assert_eq!(run(&mut e, &[stop_word()]), Vec::<Heard>::new());
+        // HUD shown, Hikari quiet: not a stop word (open listening hears it instead).
+        e.attend = true;
+        e.paused = false;
+        assert!(!run(&mut e, &[stop_word()]).iter().any(|h| matches!(h, Heard::Stop(_))));
+        e.stop();
+        // HUD shown and Hikari talking: it stops.
+        e.paused = true;
+        assert_eq!(run(&mut e, &[stop_word()]), vec![Heard::Stop("stop".into())]);
+        // The name still interrupts as before.
+        assert_eq!(run(&mut e, &[wake()]), vec![Heard::Wake]);
     }
 
     fn run(e: &mut Ears, chunks: &[Vec<f32>]) -> Vec<Heard> {

@@ -350,3 +350,58 @@ async fn spoken_question_opens_an_answer_window() {
     handle.await.unwrap().unwrap();
     assert!(std::fs::read_to_string(&log).unwrap().contains(r#""type":"shutdown""#));
 }
+
+/// A stand-in for hikari-voice that reports "stop" said over Hikari.
+const STOPPING_WORKER: &str = r#"#!/bin/sh
+log="$(dirname "$0")/requests.log"
+echo '{"type":"ready","microphone":"fake","speaker":"fake","wake":true,"stt":"fake","tts":"fake"}'
+echo '{"type":"stopped","word":"stop"}'
+while read -r line; do
+  echo "$line" >> "$log"
+  case "$line" in
+    *'"type":"shutdown"'*) exit 0 ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn a_stop_word_silences_everything() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("fake-voice");
+    std::fs::write(&worker, STOPPING_WORKER).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = dir.path().display().to_string();
+    let runtime = dir.path().join("run").display().to_string();
+    let paths = Paths::from_env(|k| match k {
+        "HOME" => Some(home.clone()),
+        "XDG_RUNTIME_DIR" => Some(runtime.clone()),
+        _ => None,
+    });
+    let opts = Options {
+        paths,
+        shell: false,
+        shell_program: None,
+        visible: Some(true),
+        detect: false,
+        network: false,
+        voice: true,
+        voice_program: Some(worker),
+        schedule: false,
+    };
+    let (paths, handle) = launch(opts).await;
+    let log = dir.path().join("requests.log");
+    let mut text = String::new();
+    for _ in 0..200 {
+        text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.contains(r#""type":"hush""#) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(text.contains(r#""type":"hush""#), "{text}");
+    // Nothing is said in reply.
+    assert!(!text.contains(r#""type":"speak""#), "{text}");
+    ask(&paths, Request::Shutdown).await;
+    handle.await.unwrap().unwrap();
+}

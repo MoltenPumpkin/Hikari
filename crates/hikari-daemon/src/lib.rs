@@ -8,6 +8,7 @@
 
 pub mod conversation;
 pub mod demo;
+pub mod monitors;
 pub mod server;
 pub mod state;
 pub mod suggest;

@@ -333,6 +333,16 @@ fn main_loop(
                 }
                 for heard in heard_all {
                     match heard {
+                        Heard::Stop(word) => {
+                            // Hearing a word Hikari is saying may be its own echo.
+                            match voice {
+                                Some(v) if v.is_speaking() && !v.says(&word) => {
+                                    v.hush();
+                                    let _ = events.send(Event::Stopped { word });
+                                }
+                                _ => eprintln!("hikari-voice: ignored \"{word}\" heard while saying it"),
+                            }
+                        }
                         Heard::Wake => {
                             if let Some(v) = voice.filter(|v| v.is_speaking()) {
                                 v.hush();

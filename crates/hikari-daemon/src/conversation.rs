@@ -417,6 +417,12 @@ impl Conversation {
             match e {
                 Effect::ShowHud => daemon.set_visible(true),
                 Effect::HideHud => daemon.set_visible(false),
+                Effect::MoveHud(target) => {
+                    if let Err(e) = daemon.move_hud(*target) {
+                        out.say.push(e);
+                        out.failed = true;
+                    }
+                }
                 Effect::SetTheme(id) => {
                     if let hikari_core::ipc::Reply::Failed(f) =
                         daemon.handle_now(hikari_core::ipc::Request::SetTheme { id: id.clone(), persist: true })
@@ -532,6 +538,16 @@ impl Conversation {
                 daemon.set_caption(None);
                 daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() });
             }
+            Event::Stopped { word } => {
+                // "Stop" said over Hikari with the HUD shown: speech has
+                // stopped; also silence alarms and drop any question.
+                tracing::info!("stopped by \"{word}\"");
+                self.stop_everything();
+                daemon.set_live(None);
+                daemon.push_transcript(true, Speaker::Hikari, &capitalise(&word));
+                daemon.set_caption(None);
+                daemon.set_voice(daemon.rest_voice());
+            }
             Event::Listening => daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() }),
             Event::SpeechStarted => {}
             Event::Level { level } => {
@@ -603,6 +619,12 @@ fn load_router(dir: &std::path::Path) -> (Router, Vec<String>) {
     let (router, more) = Router::new(specs);
     errors.extend(more);
     (router, errors.into_iter().map(|e| e.to_string()).collect())
+}
+
+/// "never mind" → "Never mind".
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]

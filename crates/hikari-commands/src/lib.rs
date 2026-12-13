@@ -32,6 +32,8 @@ use std::time::Duration;
 pub enum Effect {
     ShowHud,
     HideHud,
+    /// Show the HUD on another monitor.
+    MoveHud(hikari_core::ipc::MoveTarget),
     SetTheme(String),
     /// Stop speaking, silence ringing, drop a pending question.
     Stop,
@@ -782,6 +784,23 @@ impl Commands {
             // ---- Hikari ----
             "hud.show" => Response::quiet().effect(Effect::ShowHud),
             "hud.hide" => Response::quiet().effect(Effect::HideHud),
+            "hud.move" | "hud.move_left" | "hud.move_right" | "hud.move_here" | "hud.move_laptop"
+            | "hud.move_external" | "hud.move_to" => {
+                use hikari_core::ipc::MoveTarget;
+                let target = match handler {
+                    "hud.move_left" => MoveTarget::Left,
+                    "hud.move_right" => MoveTarget::Right,
+                    "hud.move_here" => MoveTarget::Here,
+                    "hud.move_laptop" => MoveTarget::Internal,
+                    "hud.move_external" => MoveTarget::External,
+                    "hud.move_to" => match number("number") {
+                        Some(n) if n >= 1.0 && n.fract() == 0.0 => MoveTarget::Number(n as u32),
+                        _ => return Err("Which monitor? Say a number like monitor 2.".into()),
+                    },
+                    _ => MoveTarget::Next,
+                };
+                Response::quiet().effect(Effect::MoveHud(target))
+            }
             "theme.set" => {
                 let Some(Value::Name(id)) = m.slot("theme") else {
                     let names: Vec<String> = ctx.themes.iter().map(|(_, n)| n.clone()).collect();
