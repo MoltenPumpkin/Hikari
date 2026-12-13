@@ -54,6 +54,12 @@ impl MediaState {
         }
         self.target_level = l.level.clamp(0.0, 1.0);
         self.target_heard = l.heard.clamp(0.0, 1.0);
+        if self.last_levels.is_none_or(|t| now.duration_since(t) > STALE) {
+            // Starting again: no ramp from silence for the microphone, or the
+            // leftover-music estimate would start too low.
+            self.heard = self.target_heard;
+            self.floor = None;
+        }
         self.last_levels = Some(now);
     }
 
@@ -403,7 +409,7 @@ fn draw_scope(f: &mut Frame, s: &MediaState, m: &Media, p: &Place<'_>, top: f32,
     let tone =
         if m.guard == MusicGuard::WakeWordOnly { lk.residual_tone } else { lk.residual_tone.mix(c.secondary, voice) };
     glow_stroke(f, &out, tone, 1.3 * u, 0.9 * a, th.glow * 0.5);
-    if voice > 0.05 {
+    if voice > 0.05 && m.guard != MusicGuard::WakeWordOnly {
         micro(8.5, c.secondary, voice * a).draw(f, "YOU", Point::new(x0 + w, cy + half + 14.0 * u), Anchor::Right);
     }
 

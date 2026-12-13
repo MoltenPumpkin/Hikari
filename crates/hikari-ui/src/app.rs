@@ -209,7 +209,9 @@ impl App {
             }
         }
         if let Some(m) = &p.media {
-            let heard_voice = if self.voice.phase == VoicePhase::Listening { self.voice.level } else { 0.0 };
+            // Speech has gaps between words; the made-up voice does too.
+            let talking = self.voice.phase == VoicePhase::Listening && (t * 2.3).sin() > -0.3;
+            let heard_voice = if talking { self.voice.level } else { 0.0 };
             let levels = hikari_core::demo::sample_media_levels(t, m.guard, heard_voice);
             self.media.set_levels(&levels, Instant::now());
         }
