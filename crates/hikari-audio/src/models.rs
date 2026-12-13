@@ -27,6 +27,8 @@ pub const KEYWORDS: &str = "\
 ▁HI K AR Y @HIKARI
 ▁HI ▁C AR RY @HIKARI
 ▁HE ▁C AR RY @HIKARI
+▁I K A RI @HIKARI
+▁I ▁K A RI @HIKARI
 ";
 
 /// Whether transcribed `text` begins with something like "Hikari" ("Hi Kari",

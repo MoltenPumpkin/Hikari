@@ -297,7 +297,11 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32, saved: &Path) -> Ex
         println!("Problem: {p}");
     }
     let has_wake = loaded.wake.is_some();
-    let settings = EarSettings { max_request: Duration::from_secs_f32(cfg.max_request_s), ..EarSettings::default() };
+    let settings = EarSettings {
+        max_request: Duration::from_secs_f32(cfg.max_request_s),
+        end_silence: Duration::from_millis(u64::from(cfg.end_silence_ms)),
+        ..EarSettings::default()
+    };
     let mut ears = loaded.vad.take().map(|vad| Ears::new(loaded.wake.take(), vad, settings));
     let mut stt = loaded.stt.take();
     // A second detector for speech outside requests, so the test can show

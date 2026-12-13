@@ -109,6 +109,8 @@ pub struct EarSettings {
     pub wake_wait: Duration,
     /// Audio kept from before the wake word fired, if its end time is unknown.
     pub pre_roll: Duration,
+    /// The pause that ends speech, as the speech detector is set up.
+    pub end_silence: Duration,
 }
 
 impl Default for EarSettings {
@@ -117,6 +119,7 @@ impl Default for EarSettings {
             max_request: Duration::from_secs(12),
             wake_wait: Duration::from_secs(5),
             pre_roll: Duration::from_millis(400),
+            end_silence: Duration::from_millis(800),
         }
     }
 }
@@ -147,6 +150,9 @@ struct Session {
     wait_limit: usize,
     speech_from: Option<usize>,
     speaking: bool,
+    /// A short burst just after the wake word, likely the end of the word
+    /// itself, held while waiting for the request proper.
+    held: Option<usize>,
 }
 
 /// Turns microphone audio into wake events and finished requests.
@@ -211,6 +217,7 @@ impl Ears {
             wait_limit: wait_limit + pre,
             speech_from: None,
             speaking: false,
+            held: None,
         });
     }
 
@@ -249,21 +256,39 @@ impl Ears {
             s.speech_from = Some(s.audio.len().saturating_sub(chunk.len()));
             out.push(Heard::SpeechStarted);
         }
-        let ended = s.speaking && !speaking;
+        let mut ended = s.speaking && !speaking;
         s.speaking = speaking;
+        // The speech detector often catches the end of "Hikari" itself, and a
+        // short pause after it would then end the request before it began.
+        // Hold such a burst and keep waiting for the request.
+        if ended
+            && !s.answer
+            && s.held.is_none()
+            && let Some(from) = s.speech_from
+            && from <= s.pre_roll + RATE / 2
+            && s.audio.len() - from < (self.settings.end_silence.as_secs_f32() * RATE as f32) as usize + RATE * 7 / 10
+        {
+            s.held = Some(from);
+            s.speech_from = None;
+            // Long enough to start the request after a pause, short enough
+            // that "Hikari, stop" said in one breath still ends promptly.
+            s.wait_limit = s.audio.len() + RATE * 3 / 2;
+            ended = false;
+        }
         let timed_out = s.speech_from.is_none() && s.audio.len() >= s.wait_limit;
         let too_long = s.audio.len() >= max + s.pre_roll;
         if ended || timed_out || too_long {
             let s = self.session.take().expect("listening");
             self.vad.reset();
-            out.push(match s.speech_from {
+            out.push(match s.speech_from.or(s.held) {
                 Some(from) => {
                     // Drop silence before the speech (the detector notices speech
-                    // about half a second late, so keep that much).
+                    // about half a second late, so keep that much). Speech that
+                    // ran straight on from the wake word keeps everything heard
+                    // since the word, as its start may be in there.
                     let trimmed = from.saturating_sub(RATE * 6 / 10);
-                    // After the wake word, the audio straight after it may hold
-                    // the start of the request, so it is always kept.
-                    let start = if s.answer { trimmed } else { trimmed.min(s.pre_roll) };
+                    let straight_on = !s.answer && from <= s.pre_roll + RATE / 2;
+                    let start = if straight_on { 0 } else { trimmed };
                     Heard::Utterance { audio: s.audio[start..].to_vec(), answer: s.answer }
                 }
                 None => Heard::Nothing { answer: s.answer },
@@ -325,7 +350,9 @@ pub(crate) mod tests {
     const CHUNK: usize = 512;
 
     fn ears() -> Ears {
-        Ears::new(Some(Box::new(FakeWake)), Box::new(FakeVad { quiet: 0, hang: 3, on: false }), EarSettings::default())
+        // FakeVad ends speech after 3 quiet chunks, about 0.1 s.
+        let settings = EarSettings { end_silence: Duration::from_millis(96), ..EarSettings::default() };
+        Ears::new(Some(Box::new(FakeWake)), Box::new(FakeVad { quiet: 0, hang: 3, on: false }), settings)
     }
 
     fn silence() -> Vec<f32> {
@@ -344,11 +371,16 @@ pub(crate) mod tests {
         chunks.iter().flat_map(|c| e.feed(c)).filter(|h| !matches!(h, Heard::Level(_))).collect()
     }
 
+    fn speech_in(audio: &[f32]) -> usize {
+        audio.iter().filter(|s| **s == 0.5).count() / CHUNK
+    }
+
     #[test]
     fn wake_then_request() {
         let mut e = ears();
         let mut chunks = vec![silence(), silence(), wake()];
-        chunks.extend(std::iter::repeat_n(speech(), 10));
+        // About 1.3 s of request.
+        chunks.extend(std::iter::repeat_n(speech(), 40));
         chunks.extend(std::iter::repeat_n(silence(), 5));
         let heard = run(&mut e, &chunks);
         assert_eq!(heard[0], Heard::Wake);
@@ -356,11 +388,49 @@ pub(crate) mod tests {
         match &heard[2] {
             Heard::Utterance { audio, answer } => {
                 assert!(!answer);
-                assert!(audio.iter().filter(|s| **s == 0.5).count() == 10 * CHUNK);
+                assert_eq!(speech_in(audio), 40);
             }
             other => panic!("{other:?}"),
         }
         assert_eq!(heard.len(), 3);
+        assert!(!e.is_listening());
+    }
+
+    #[test]
+    fn the_end_of_the_wake_word_does_not_end_the_request() {
+        let mut e = ears();
+        let mut chunks = vec![wake()];
+        // "…ri", a pause of about 1 s, then the request.
+        chunks.extend(std::iter::repeat_n(speech(), 4));
+        chunks.extend(std::iter::repeat_n(silence(), 30));
+        chunks.extend(std::iter::repeat_n(speech(), 30));
+        chunks.extend(std::iter::repeat_n(silence(), 5));
+        let heard = run(&mut e, &chunks);
+        assert_eq!(heard[..3], [Heard::Wake, Heard::SpeechStarted, Heard::SpeechStarted]);
+        match &heard[3] {
+            // Only the request, without the fragment or the pause before it.
+            Heard::Utterance { audio, .. } => {
+                assert_eq!(speech_in(audio), 30);
+                assert!(audio.len() < 30 * CHUNK + CHUNK * 25, "{}", audio.len());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_short_command_in_one_breath_still_ends() {
+        let mut e = ears();
+        // "Hikari, stop": a short burst, then silence.
+        let mut chunks = vec![wake()];
+        chunks.extend(std::iter::repeat_n(speech(), 10));
+        // 0.1 s of hang plus 1.5 s of waiting is about 50 chunks.
+        chunks.extend(std::iter::repeat_n(silence(), 60));
+        let heard = run(&mut e, &chunks);
+        assert_eq!(heard[..2], [Heard::Wake, Heard::SpeechStarted]);
+        match &heard[2] {
+            Heard::Utterance { audio, .. } => assert_eq!(speech_in(audio), 10),
+            other => panic!("{other:?}"),
+        }
         assert!(!e.is_listening());
     }
 

@@ -182,7 +182,11 @@ pub fn run(cfg: VoiceConfig, dir: VoiceDir) {
     });
     eprintln!("hikari-voice: ready in {} ms", started.elapsed().as_millis());
 
-    let settings = EarSettings { max_request: Duration::from_secs_f32(cfg.max_request_s), ..EarSettings::default() };
+    let settings = EarSettings {
+        max_request: Duration::from_secs_f32(cfg.max_request_s),
+        end_silence: Duration::from_millis(u64::from(cfg.end_silence_ms)),
+        ..EarSettings::default()
+    };
     let mut ears = loaded.vad.take().map(|vad| Ears::new(loaded.wake.take(), vad, settings));
     let mut stt = loaded.stt.take().map(|(_, l)| l);
     main_loop(in_rx, &ev_tx, ears.as_mut(), stt.as_mut(), voice.as_ref());

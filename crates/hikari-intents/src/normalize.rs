@@ -416,7 +416,7 @@ pub fn is_light(w: &str) -> bool {
 }
 
 /// The ways speech-to-text writes the wake word, alone or after "hey"/"ok".
-const WAKE: &[&str] = &["hikari", "hikary", "hikaru", "hekari", "hikarri", "hikarie", "higari", "ikari"];
+const WAKE: &[&str] = &["hikari", "hikary", "hikaru", "hekari", "hikarri", "hikarie", "higari", "ikari", "kari"];
 
 /// Drop a leading wake word ("Hikari, …", "Hey Hikari …", "hi kari …").
 pub fn strip_wake(tokens: &[String]) -> &[String] {
@@ -491,6 +491,7 @@ mod tests {
         assert_eq!(s("Hikari, what time is it?"), "what time is it");
         assert_eq!(s("Hey Hikari set a timer"), "set a timer");
         assert_eq!(s("hi kari what time"), "what time");
+        assert_eq!(s("Kari, what day is it?"), "what day is it");
         assert_eq!(s("what time is it"), "what time is it");
     }
 }
