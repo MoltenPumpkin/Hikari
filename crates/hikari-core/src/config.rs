@@ -147,8 +147,9 @@ pub struct VoiceConfig {
     /// Threads for the speech models (0 picks for this CPU).
     pub threads: u32,
     /// While Hikari listens or answers, music on the speakers is turned down
-    /// to this share of its volume (the mixer's scale, where 0.1 is nearly
-    /// silent): 1 leaves it alone, 0 pauses it.
+    /// to this share of its volume. The mixer's scale is steep: 0.2 is about
+    /// 42 dB down, 0.15 about 49 dB and 0.1 about 60 dB (inaudible). 1 leaves
+    /// it alone, 0 pauses it.
     pub duck_music: f32,
     /// The wake word's sensitivity while music plays on the speakers, lower
     /// than usual so a lyric is less likely to wake Hikari.
@@ -172,7 +173,7 @@ impl Default for VoiceConfig {
             answer_window_s: 6.0,
             unload_after_s: 300,
             threads: 0,
-            duck_music: 0.1,
+            duck_music: 0.15,
             music_wake_sensitivity: 0.45,
         }
     }

@@ -26,16 +26,18 @@ socket can as easily have speakers plugged into it, so Hikari doesn't guess.
 | Every request needs "Hikari" first, even with the HUD shown | Without it, lyrics would be taken for requests |
 | Anything heard without "Hikari" is ignored and left out of the transcript | Even a lyric that sounds like a command |
 | The wake word gets stricter (`voice.music_wake_sensitivity`, 0.45 instead of 0.65) | Fewer false wakes from singing |
-| The music goes down to 10% (`voice.duck_music`) from the moment you say "Hikari" until it has answered | So it hears you, and you hear it |
+| The music goes down to a low murmur (`voice.duck_music`) from the moment you say "Hikari" until it has answered | So it hears you, and you hear it |
 
 The music comes back up about a second after Hikari finishes. Hikari only turns
 down the streams playing at that moment and only puts back a volume nobody has
 changed meanwhile; if there's no mixer it pauses the players instead and
 resumes them afterwards. It never leaves the music down for more than a minute.
 
-`duck_music` is on the mixer's scale, which is steeper than it looks: 0.1 is
-very quiet, 0.3 is about half as loud to the ear. Set it to `1.0` to never turn
-the music down, or `0.0` to pause instead.
+`duck_music` is on the mixer's scale, which is steeper than it looks: each
+step down takes off more than the last. 0.15 (the default) keeps the music
+quietly audible; 0.2 is a little louder, 0.1 is all but silent, and 0.3 is
+still clearly there. Set it to `1.0` to never turn the music down, or `0.0` to
+pause instead.
 
 Turning music down needs `pactl` (with PipeWire's PulseAudio server or
 PulseAudio itself; `hikari doctor` checks for it). Without it Hikari pauses the

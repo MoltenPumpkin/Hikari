@@ -167,13 +167,13 @@ async fn music_on_a_real_sound_server() {
         if read_log().contains(r#""type":"speak""#) {
             answered = true;
         }
-        if answered && lowest < 0.15 && last.is_some_and(|v| v > 0.95) {
+        if answered && lowest < 0.2 && last.is_some_and(|v| v > 0.95) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(answered, "{}", read_log());
-    assert!(lowest < 0.15, "not turned down enough (lowest {lowest})");
+    assert!(lowest < 0.2, "not turned down enough (lowest {lowest})");
     assert!(last.is_some_and(|v| v > 0.95), "never turned back up ({last:?}); log:\n{}", read_log());
 
     // With the music on, listening without the wake word stopped.
