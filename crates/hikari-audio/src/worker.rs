@@ -207,7 +207,8 @@ pub fn run(cfg: VoiceConfig, dir: VoiceDir) {
     if let Ok(b) = &backend {
         spawn_playback(b.clone(), playback.clone(), in_tx.clone(), ev_tx.clone());
     }
-    let claps = listening && (cfg.double_clap || !cfg.double_clap_visible.trim().is_empty());
+    let claps =
+        (listening && (cfg.double_clap || !cfg.double_clap_visible.trim().is_empty())).then_some(cfg.clap_sensitivity);
     let parts = Parts { events: &ev_tx, voice: voice.as_ref(), make_wake: &make_wake, playback: &playback, claps };
     main_loop(in_rx, parts, ears.as_mut(), stt.as_mut());
 }
@@ -222,8 +223,8 @@ struct Parts<'a> {
     voice: Option<&'a Voice>,
     make_wake: &'a dyn Fn(f32) -> Result<Box<dyn WakeWord>, String>,
     playback: &'a AtomicU8,
-    /// Listen for two claps.
-    claps: bool,
+    /// Listen for two claps, this sensitive.
+    claps: Option<f32>,
 }
 
 /// Listen to what the speakers play, while asked to. The stream is closed
@@ -342,7 +343,7 @@ fn main_loop(
     mut stt: Option<&mut Lazy<Box<dyn Recognizer>>>,
 ) {
     let Parts { events, voice, make_wake, playback, claps } = parts;
-    let mut clap = claps.then(crate::clap::ClapDetector::new);
+    let mut clap = claps.map(crate::clap::ClapDetector::new);
     let mut stt_warned = false;
     // The microphone's level, smoothed, to show how much of the music it hears.
     let mut heard = 0.0f32;
@@ -455,6 +456,11 @@ fn main_loop(
                         c.reset();
                     } else if c.feed(&chunk) {
                         eprintln!("hikari-voice: heard two claps");
+                        // Listening openly, the claps were being taken for
+                        // the start of a request: drop it.
+                        if let Some(e) = ears.as_deref_mut().filter(|e| e.is_open()) {
+                            e.stop();
+                        }
                         let _ = events.send(Event::Clap);
                     }
                 }

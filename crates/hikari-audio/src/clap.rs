@@ -21,28 +21,49 @@ fn frames(seconds: f32) -> u64 {
     (seconds * FPS).round() as u64
 }
 
-/// How much louder than the room a clap must be (in amplitude: 20 dB).
-const OVER_FLOOR: f32 = 10.0;
-/// Its loudest sample, at least.
-const MIN_PEAK: f32 = 0.12;
-/// How much louder than the frame before.
+/// How much louder than the room before it (the quieter of the two frames
+/// before, so a clap that starts partway through a frame still counts).
 const SUDDEN: f32 = 3.0;
-/// Sample-to-sample change over level: about 0.4 at 1 kHz, 0.77 at 2 kHz.
-const BRIGHT: f32 = 0.55;
 /// It must fall under this share of its peak...
-const DECAY_TO: f32 = 0.3;
+const DECAY_TO: f32 = 0.35;
 /// ...within this long.
-const DECAY_WITHIN: f32 = 0.12;
+const DECAY_WITHIN: f32 = 0.15;
 /// Between the two claps.
-const GAP_MIN: f32 = 0.12;
-const GAP_MAX: f32 = 0.7;
+const GAP_MIN: f32 = 0.1;
+const GAP_MAX: f32 = 0.8;
 /// Quiet before the first, and after the second.
-const QUIET_BEFORE: f32 = 0.3;
-const QUIET_AFTER: f32 = 0.35;
-/// A frame this much over the room counts as noise that spoils a double clap.
-const NOISE: f32 = 4.0;
+const QUIET_BEFORE: f32 = 0.25;
+const QUIET_AFTER: f32 = 0.4;
 /// After a clap, how long its echo in the room may ring on.
 const RING: f32 = 0.3;
+/// Sound only counts as noise once it has gone on this many frames without
+/// turning into a clap: the first sliver of a clap is not noise.
+const ONSET: u64 = 2;
+
+/// The default `voice.clap_sensitivity`.
+pub const DEFAULT_SENSITIVITY: f32 = 0.6;
+
+/// What a clap must be, from how sensitive to be (0 to 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    /// How much louder than the room (in amplitude).
+    pub over_floor: f32,
+    /// Its loudest sample, at least.
+    pub min_peak: f32,
+    /// Sample-to-sample change over level: about 0.4 at 1 kHz, 0.77 at 2 kHz.
+    pub bright: f32,
+    /// How much over the room a frame must be to count as other noise that
+    /// spoils a double clap.
+    pub noise: f32,
+}
+
+impl Limits {
+    pub fn new(sensitivity: f32) -> Self {
+        let s = sensitivity.clamp(0.0, 1.0);
+        let lerp = |a: f32, b: f32| a + (b - a) * s;
+        Self { over_floor: lerp(14.0, 5.0), min_peak: lerp(0.2, 0.02), bright: lerp(0.6, 0.3), noise: lerp(3.0, 8.0) }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct Burst {
@@ -50,12 +71,16 @@ struct Burst {
     peak: f32,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ClapDetector {
+    limits: Limits,
     pending: Vec<f32>,
     frame: u64,
     floor: f32,
     prev: f32,
+    prev2: f32,
+    /// Loud frames not (yet) part of a clap: (first, last).
+    noisy: Option<(u64, u64)>,
     /// A burst being watched to see if it dies away like a clap.
     burst: Option<Burst>,
     /// Claps so far, in a run with nothing else loud between.
@@ -66,14 +91,33 @@ pub struct ClapDetector {
     ring_until: u64,
 }
 
+impl Default for ClapDetector {
+    fn default() -> Self {
+        Self::new(DEFAULT_SENSITIVITY)
+    }
+}
+
 impl ClapDetector {
-    pub fn new() -> Self {
-        Self { floor: 0.003, ..Self::default() }
+    pub fn new(sensitivity: f32) -> Self {
+        Self {
+            limits: Limits::new(sensitivity),
+            pending: Vec::new(),
+            frame: 0,
+            floor: 0.003,
+            prev: 0.0,
+            prev2: 0.0,
+            noisy: None,
+            burst: None,
+            claps: Vec::new(),
+            last_noise: None,
+            ring_until: 0,
+        }
     }
 
     /// Forget everything heard (while Hikari makes a sound itself).
     pub fn reset(&mut self) {
         self.burst = None;
+        self.noisy = None;
         self.claps.clear();
         self.last_noise = Some(self.frame);
     }
@@ -99,8 +143,10 @@ impl ClapDetector {
         let peak = f.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         let diff = (f.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>() / (f.len() - 1) as f32).sqrt();
         let bright = if rms > 0.0 { diff / rms } else { 0.0 };
-        let prev = self.prev;
+        let before = self.prev.min(self.prev2);
+        self.prev2 = self.prev;
         self.prev = rms;
+        let l = self.limits;
 
         if let Some(b) = self.burst {
             if rms < b.peak * DECAY_TO {
@@ -116,10 +162,20 @@ impl ClapDetector {
             } else {
                 self.burst = Some(Burst { peak: b.peak.max(rms), ..b });
             }
-        } else if rms > self.floor * OVER_FLOOR && peak >= MIN_PEAK && rms > prev * SUDDEN && bright >= BRIGHT {
-            self.burst = Some(Burst { start: now, peak: rms });
-        } else if rms > self.floor * NOISE && now > self.ring_until {
-            self.last_noise = Some(now);
+        } else if rms > self.floor * l.over_floor && peak >= l.min_peak && rms > before * SUDDEN && bright >= l.bright {
+            // Started by the frame or two just before, which weren't noise.
+            let start = self.noisy.take().map_or(now, |(first, _)| first.max(now.saturating_sub(ONSET)));
+            self.burst = Some(Burst { start, peak: rms });
+        } else if rms > self.floor * l.noise && now > self.ring_until {
+            self.noisy = Some(self.noisy.map_or((now, now), |(first, _)| (first, now)));
+        }
+        // Loud, and it hasn't turned into a clap: noise.
+        if let Some((first, last)) = self.noisy
+            && self.burst.is_none()
+            && now >= first + ONSET
+        {
+            self.noisy = None;
+            self.last_noise = Some(last);
             self.claps.clear();
         }
 
@@ -208,7 +264,7 @@ mod tests {
     }
 
     fn run(parts: &[Vec<f32>]) -> usize {
-        let mut d = ClapDetector::new();
+        let mut d = ClapDetector::default();
         let all: Vec<f32> = parts.concat();
         all.chunks(512).filter(|c| d.feed(c)).count()
     }
@@ -274,6 +330,76 @@ mod tests {
                 .collect()
         };
         assert_eq!(run(&[silence(n, 1.0), echoing(n), echoing(n), silence(n, 1.0)]), 1);
+    }
+
+    /// A clap as a laptop's microphone hears it from across a desk: rising
+    /// over a millisecond or two, mostly between 1 and 3 kHz, `loud` at its
+    /// peak, ringing on a little in the room.
+    fn real_clap(n: &mut Noise, loud: f32) -> Vec<f32> {
+        let (mut hp, mut lp, mut last) = (0.0f32, 0.0f32, 0.0f32);
+        let raw: Vec<f32> = (0..(0.12 * 16_000.0) as usize)
+            .map(|i| {
+                let t = i as f32 / 16_000.0;
+                let x = n.next();
+                // About 700 Hz high-pass, then 3 kHz low-pass.
+                hp = 0.76 * (hp + x - last);
+                last = x;
+                lp += 0.7 * (hp - lp);
+                let env = (t / 0.0015).min(1.0) * ((-t / 0.012).exp() + 0.12 * (-t / 0.05).exp());
+                lp * env
+            })
+            .collect();
+        let peak = raw.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        raw.iter().map(|v| v / peak * loud + n.next() * 0.002).collect()
+    }
+
+    #[test]
+    fn real_claps_quieter_and_duller() {
+        for (seed, loud, offset) in [(20, 0.25, 0.0), (21, 0.15, 0.0031), (22, 0.12, 0.0057), (23, 0.3, 0.0013)] {
+            let n = &mut Noise(seed);
+            let heard = run(&[
+                silence(n, 1.0 + offset),
+                real_clap(n, loud),
+                silence(n, 0.2),
+                real_clap(n, loud * 0.8),
+                silence(n, 0.8),
+            ]);
+            assert_eq!(heard, 1, "claps {loud} loud, {offset} s off the frames");
+        }
+    }
+
+    #[test]
+    fn real_claps_in_a_room_with_a_fan() {
+        let n = &mut Noise(24);
+        let fan =
+            |n: &mut Noise, s: f32| -> Vec<f32> { (0..(s * 16_000.0) as usize).map(|_| n.next() * 0.015).collect() };
+        let mix = |a: Vec<f32>, n: &mut Noise| -> Vec<f32> { a.into_iter().map(|v| v + n.next() * 0.015).collect() };
+        let (c1, c2) = (real_clap(n, 0.3), real_clap(n, 0.3));
+        let heard = run(&[fan(n, 3.0), mix(c1, n), fan(n, 0.25), mix(c2, n), fan(n, 1.0)]);
+        assert_eq!(heard, 1);
+    }
+
+    #[test]
+    fn claps_wherever_they_fall_but_never_taps() {
+        let mut seed = 100;
+        for loud in [0.1, 0.18, 0.35, 0.7] {
+            for k in 0..16 {
+                seed += 1;
+                let n = &mut Noise(seed);
+                let offset = k as f32 * 0.0005;
+                let pair = [
+                    silence(n, 1.0 + offset),
+                    real_clap(n, loud),
+                    silence(n, 0.15 + offset),
+                    real_clap(n, loud),
+                    silence(n, 0.8),
+                ];
+                assert_eq!(run(&pair), 1, "claps {loud} loud, {offset} s off the frames");
+                // Two key taps: short clicks, much quieter.
+                let taps = [silence(n, 1.0 + offset), clap(n, 0.015), silence(n, 0.3), clap(n, 0.015), silence(n, 0.8)];
+                assert_eq!(run(&taps), 0, "taps {offset} s off the frames");
+            }
+        }
     }
 
     #[test]

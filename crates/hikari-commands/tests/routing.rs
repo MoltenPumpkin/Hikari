@@ -263,3 +263,23 @@ fn misheard_words_still_route() {
         assert_ne!(r[0].1, Level::Low, "{text}");
     }
 }
+
+/// The phrases the README's tutorial tells people to say.
+#[test]
+fn the_readme_tutorial_works() {
+    for (text, want) in [
+        ("what time is it", "time.now"),
+        ("set a timer for 10 seconds", "timer.set"),
+        ("what's 15 percent of 80", "calc.eval"),
+        ("show me the periodic table", "dashboard.show"),
+        ("go back", "dashboard.back"),
+        ("minimize", "hud.hide"),
+        ("play Back in Black by AC/DC", "spotify.play"),
+        ("play my workout playlist", "spotify.play"),
+        ("identify monitors", "monitors.identify"),
+        ("add the earth dashboard to the left screen", "dashboard.assign"),
+        ("save this layout as desk", "profile.save"),
+    ] {
+        assert_eq!(route(text), [(want.to_string(), Level::High)], "{text}");
+    }
+}

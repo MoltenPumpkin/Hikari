@@ -16,7 +16,149 @@ every detected value can be overridden.
 > commands, including Spotify, work today. The full command library comes
 > next.
 
-## Try it
+## Getting started
+
+This walks you from nothing to talking to Hikari, a step at a time. It takes
+about fifteen minutes, most of it the first build.
+
+### 1. Get the tools to build it
+
+Hikari is built from source, so it needs a C compiler and Rust.
+
+| Distribution | Command |
+|---|---|
+| Debian, Ubuntu, Linux Mint, Pop!_OS | `sudo apt install build-essential curl git` |
+| Fedora | `sudo dnf install gcc gcc-c++ make curl git` |
+| Arch, Manjaro, EndeavourOS | `sudo pacman -S --needed base-devel curl git` |
+
+Then install Rust with [rustup](https://rustup.rs), and open a new terminal so
+`cargo` is found.
+
+### 2. Build and install Hikari
+
+```bash
+git clone https://github.com/MoltenPumpkin/Hikari.git
+```
+
+```bash
+cd Hikari && ./install.sh
+```
+
+This builds everything, downloads the speech models once (about 380 MB,
+each file checked against a pinned checksum), puts the programs in
+`~/.local/bin`, and offers to install espeak-ng if your system lacks it. It
+ends by running `hikari doctor`, which lists what Hikari found on your
+computer and anything still missing, with the exact command to install it.
+Open a new terminal afterwards so the `hikari` command is found.
+[Installing in detail](#installing-in-detail) has the options.
+
+### 3. Start it
+
+```bash
+hikari start
+```
+
+The HUD opens on the monitor your mouse is on: the clock, the orb, and a
+transcript on the left. Press **Esc** to hide it and run `hikari toggle` to
+bring it back. To toggle it from the keyboard, add a custom shortcut in your
+desktop's keyboard settings (on Cinnamon: System Settings, Keyboard,
+Shortcuts, Custom Shortcuts) that runs `/home/you/.local/bin/hikari toggle`,
+with your own user name, and bind it to Super+H. The first time Hikari starts
+after your computer does, it plays a short boot sequence first; press Esc or
+say "skip" to skip it.
+
+### 4. Check that it hears you
+
+```bash
+hikari voice --mic
+```
+
+This shows your microphone's level as you speak, marks every time it hears
+"Hikari", and prints what it understood. If the level doesn't move, Hikari is
+listening to the wrong microphone: `hikari mics` lists them, and you choose
+one in the settings file (step 9) with `microphone = "NAME"` under `[voice]`.
+
+### 5. Talk to it
+
+Say **"Hikari"**, pause for the orb to light up, then ask:
+
+> Hikari, what time is it?
+> Hikari, set a timer for 10 seconds.
+> Hikari, what's 15 percent of 80?
+> Hikari, show me the periodic table. (Then: "go back".)
+> Hikari, minimize.
+
+While the HUD is on screen you can leave out "Hikari" and just ask. Two
+claps do the same as saying "Hikari" while the HUD is hidden. To ask by
+typing, use `hikari say what time is it`. `hikari commands` lists every
+command with example phrases, and [Talk to Hikari](#talk-to-hikari) has the
+rest.
+
+### 6. Connect Spotify (optional)
+
+With Spotify Premium, run `hikari spotify login` once. It walks you through
+making a free Client ID and signing in. Then:
+
+> Hikari, play Back in Black by AC/DC.
+> Hikari, play my workout playlist.
+
+Hikari starts the Spotify app if nothing is open to play on, and keeps its
+window out of the way. While music plays it turns the music down when you say
+"Hikari" and back up when it has answered. See [Spotify](#spotify) and
+[Music](#music).
+
+### 7. Put dashboards on your monitors
+
+> Hikari, identify monitors.
+> Hikari, add the earth dashboard to the left screen.
+> Hikari, save this layout as desk.
+
+The saved layout comes back by itself whenever the same monitors are plugged
+in. See [Every monitor](#every-monitor).
+
+### 8. Start Hikari when you log in
+
+Hikari doesn't add itself to your login yet (that comes in a later phase).
+Add `/home/you/.local/bin/hikari start` to your desktop's startup programs
+(on Cinnamon: Startup Applications, Add, Custom command), or use
+`hikari start --hidden` to keep the HUD put away until you need it.
+
+### 9. Make it yours
+
+Settings live in `~/.config/hikari/hikari.toml`. Every key is optional, and
+the file reloads by itself when you save it. A few to start with:
+
+```toml
+[ui]
+theme = "arctic"          # `hikari theme` lists them all
+
+[voice]
+speech_rate = 1.3         # how fast Hikari talks
+wake_sensitivity = 0.65   # higher if it misses "Hikari", lower if it wakes by itself
+clap_sensitivity = 0.6    # higher if it misses your claps
+duck_music = 0.4          # how far music goes down while it listens
+```
+
+[docs/configuration.md](docs/configuration.md) lists every setting. You can
+also add your own voice commands
+([docs/commands.md](docs/commands.md)), design dashboards
+([docs/dashboards.md](docs/dashboards.md)), and rewrite the boot sequence
+([docs/boot.md](docs/boot.md)).
+
+### 10. If something isn't right
+
+| What happens | What to try |
+|---|---|
+| Nothing happens when you say "Hikari" | `hikari voice --mic` to see whether it hears you; pick the right microphone (step 4); raise `wake_sensitivity` to 0.75 |
+| It wakes when nobody said "Hikari" | Lower `wake_sensitivity` to 0.55 |
+| Two claps do nothing | Clap sharply with a moment of quiet before and after; raise `clap_sensitivity` to 0.8 |
+| It answers lyrics or the TV | With music on, only requests that start with "Hikari" count; for other noise, set `listen_while_visible = false` under `[voice]` |
+| The music is too quiet or too loud while it listens | `duck_music`, and `duck_music_speaking` for while it talks |
+| "There's nowhere to play it" | Open Spotify on this computer or your phone, then ask again |
+| The HUD doesn't appear | `hikari status` shows whether the service and the UI run, with warnings; `hikari doctor` shows missing dependencies |
+| Anything else | The logs are in `~/.local/state/hikari/`; `hikari stop` then `hikari start` restarts everything |
+
+## Installing in detail
 
 You need a Rust toolchain ([rustup](https://rustup.rs)) and a C linker.
 
@@ -162,7 +304,8 @@ on screen they play "Should I Stay or Should I Go" by The Clash on Spotify;
 `voice.double_clap_visible` changes that to any request, and
 `voice.double_clap = false` turns clapping off. A clap is told from talking,
 typing and music by how suddenly it starts, how bright it sounds and how fast
-it dies away, and two only count with quiet before and after.
+it dies away, and two only count with a moment of quiet before and after;
+`voice.clap_sensitivity` (0.6) makes it hear softer claps, or fewer.
 
 "A" and "the" never matter: "add a periodic table to the left screen", "add
 the periodic table to the left screen" and "add periodic table to left screen"
@@ -263,8 +406,11 @@ and "what's playing" work with any player without signing in. See
 Hikari knows when music is playing, from media players and, while the HUD is
 shown, from the speakers themselves, and keeps it from being taken for you:
 while anything plays, every request needs "Hikari" first, anything heard
-without it is ignored, the wake word gets stricter, and the music drops to a
-quiet murmur from the moment you say "Hikari" until it has answered. The HUD
+without it is ignored, and the wake word gets stricter. When you say
+"Hikari" the music fades down, comes up a little while Hikari answers, and
+fades back to where it was as soon as it has finished; it never stays down,
+even if the player starts a new stream meanwhile, as Spotify does at each
+song. The HUD
 shows what's playing, with a scope of the music held back at a gate that
 "Hikari" opens. See [docs/music.md](docs/music.md).
 

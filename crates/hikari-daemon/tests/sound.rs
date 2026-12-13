@@ -210,3 +210,124 @@ async fn music_on_a_real_sound_server() {
     let _ = player.wait();
     assert_eq!(pactl(&["get-default-sink"]), before);
 }
+
+/// Says "Hikari" and asks the time twice, about 7 s apart, with the speakers
+/// heard playing all along.
+const TWICE_WORKER: &str = r#"#!/bin/sh
+log="$(dirname "$0")/requests.log"
+echo '{"type":"ready","microphone":"fake","speaker":"fake","wake":true,"stt":"fake","tts":"fake"}'
+(
+  i=0
+  while [ $i -lt 200 ]; do
+    echo '{"type":"playback","level":0.6,"heard":0.04}'
+    if [ $i -eq 15 ] || [ $i -eq 55 ]; then echo '{"type":"wake"}'; fi
+    if [ $i -eq 25 ] || [ $i -eq 65 ]; then echo '{"type":"heard","text":"what time is it","answer":false}'; fi
+    i=$((i + 1))
+    sleep 0.2
+  done
+) &
+trap 'kill $! 2>/dev/null' EXIT
+while read -r line; do
+  echo "$line" >> "$log"
+  case "$line" in
+    *'"type":"speak"'*)
+      id=$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      echo "{\"type\":\"speaking\",\"id\":$id}"
+      sleep 0.5
+      echo "{\"type\":\"spoke\",\"id\":$id,\"interrupted\":false}" ;;
+    *'"type":"shutdown"'*) exit 0 ;;
+  esac
+done
+"#;
+
+/// Wait until `ok` holds for the tone's volume, up to `secs`.
+async fn tone_until(secs: f32, ok: impl Fn(f32) -> bool) -> Option<f32> {
+    let mut last = None;
+    for _ in 0..(secs * 50.0) as u32 {
+        last = tone_volume();
+        if last.is_some_and(&ok) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    last
+}
+
+fn play(wav: &Path) -> std::process::Child {
+    Command::new("paplay").arg(wav).spawn().expect("paplay")
+}
+
+#[tokio::test]
+#[ignore = "plays into the default output; run on a test sound server with --ignored"]
+async fn a_player_that_replaces_its_stream_is_not_left_turned_down() {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("hikari_daemon=debug"))
+        .with_test_writer()
+        .try_init();
+    assert!(!pactl(&["get-default-sink"]).is_empty(), "no sound server");
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("fake-voice");
+    std::fs::write(&worker, TWICE_WORKER).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = dir.path().display().to_string();
+    let runtime = dir.path().join("run").display().to_string();
+    let paths = Paths::from_env(|k| match k {
+        "HOME" => Some(home.clone()),
+        "XDG_RUNTIME_DIR" => Some(runtime.clone()),
+        _ => None,
+    });
+    std::fs::create_dir_all(paths.config_file().parent().unwrap()).unwrap();
+    std::fs::write(paths.config_file(), "[voice]\nenabled = true\n").unwrap();
+    let wav = dir.path().join("tone.wav");
+    tone(&wav, 40);
+    let mut player = play(&wav);
+    assert!(tone_until(2.0, |_| true).await.is_some());
+    let v: Value = serde_json::from_str(&pactl(&["-f", "json", "list", "sink-inputs"])).unwrap();
+    let index =
+        v.as_array().unwrap().iter().find(|s| s["properties"]["application.name"] == "paplay").unwrap()["index"]
+            .to_string();
+    pactl(&["set-sink-input-volume", &index, "100%"]);
+
+    let opts = Options {
+        paths: paths.clone(),
+        shell: false,
+        shell_program: None,
+        visible: Some(true),
+        detect: false,
+        network: false,
+        voice: true,
+        voice_program: Some(worker),
+        schedule: false,
+    };
+    let handle = tokio::spawn(hikari_daemon::run(opts, None));
+
+    // "Hikari": turned down. The player then swaps its stream for a new one,
+    // as Spotify does at each song; the sound server starts it low.
+    let low = tone_until(6.0, |v| v < 0.45).await;
+    assert!(low.is_some_and(|v| v < 0.45), "not turned down: {low:?}");
+    let _ = player.kill();
+    let _ = player.wait();
+    let mut player = play(&wav);
+    let started = tone_until(2.0, |_| true).await;
+    assert!(started.is_some_and(|v| v < 0.95), "the new stream didn't start low: {started:?}");
+    // When Hikari has answered, the new stream comes back up.
+    let up = tone_until(6.0, |v| v > 0.97).await;
+    assert!(up.is_some_and(|v| v > 0.97), "left turned down: {up:?}");
+
+    // "Hikari" again, and the player stops while it is down: nothing to put
+    // back then, but its next stream, starting low, is put right.
+    let low = tone_until(8.0, |v| v < 0.45).await;
+    assert!(low.is_some_and(|v| v < 0.45), "not turned down the second time: {low:?}");
+    let _ = player.kill();
+    let _ = player.wait();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let mut player = play(&wav);
+    let up = tone_until(4.0, |v| v > 0.97).await;
+    assert!(up.is_some_and(|v| v > 0.97), "the next stream was left turned down: {up:?}");
+
+    let _ = hikari_core::ipc::request(&paths.socket(), &Request::Shutdown).await;
+    tokio::time::timeout(Duration::from_secs(10), handle).await.unwrap().unwrap().unwrap();
+    let _ = player.kill();
+    let _ = player.wait();
+}

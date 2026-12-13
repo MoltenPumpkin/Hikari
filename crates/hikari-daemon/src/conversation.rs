@@ -578,6 +578,9 @@ impl Conversation {
                 return;
             }
             tracing::info!("two claps: {request}");
+            // Words half-heard from the claps themselves go.
+            self.live_gen.fetch_add(1, Ordering::SeqCst);
+            daemon.set_live(None);
             daemon.push_transcript(true, Speaker::Hikari, "Two claps");
             let answer = self.respond(daemon, &request, Source::Voice).await;
             self.deliver(daemon, &answer, Source::Voice);

@@ -214,6 +214,9 @@ pub struct VoiceConfig {
     pub music_wake_sensitivity: f32,
     /// Two claps wake Hikari, like saying its name (while the HUD is hidden).
     pub double_clap: bool,
+    /// How readily two claps are heard, 0 to 1: higher hears softer claps
+    /// and claps over more noise, but may take a sharp knock for one.
+    pub clap_sensitivity: f32,
     /// What two claps do while the HUD is showing: a request, as you would
     /// say it. Empty: nothing.
     pub double_clap_visible: String,
@@ -242,6 +245,7 @@ impl Default for VoiceConfig {
             duck_fade_ms: 400,
             music_wake_sensitivity: 0.45,
             double_clap: true,
+            clap_sensitivity: 0.6,
             double_clap_visible: "play Should I Stay or Should I Go - Remastered by The Clash".into(),
         }
     }
@@ -326,6 +330,7 @@ impl Config {
             ("duck_music", &mut v.duck_music, 0.0, 1.0),
             ("duck_music_speaking", &mut v.duck_music_speaking, 0.0, 1.0),
             ("music_wake_sensitivity", &mut v.music_wake_sensitivity, 0.0, 1.0),
+            ("clap_sensitivity", &mut v.clap_sensitivity, 0.0, 1.0),
         ] {
             if !(lo..=hi).contains(value) {
                 let clamped = value.clamp(lo, hi);

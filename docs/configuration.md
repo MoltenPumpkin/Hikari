@@ -62,6 +62,7 @@ music_wake_sensitivity = 0.45 # the wake word while music plays on the speakers
 double_clap = true        # two claps wake Hikari, like saying its name (HUD hidden)
 double_clap_visible = "play Should I Stay or Should I Go - Remastered by The Clash"
                           # what two claps do with the HUD showing; "" for nothing
+clap_sensitivity = 0.6    # 0 to 1: higher hears softer claps and claps over more noise
 
 [spotify]
 enabled = true
