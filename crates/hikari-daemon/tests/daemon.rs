@@ -97,6 +97,8 @@ async fn cli_and_shell_round_trip() {
     assert_eq!(setup.theme.id, "hikari");
     assert_eq!(next(&mut shell).await, ToShell::Voice(VoiceState::default()));
     assert_eq!(next(&mut shell).await, ToShell::Caption(None));
+    assert_eq!(next(&mut shell).await, ToShell::Transcript(Vec::new()));
+    assert_eq!(next(&mut shell).await, ToShell::Live(None));
     assert_eq!(next(&mut shell).await, ToShell::Visible(true));
 
     // Without --no-shell the status would report the UI process; here it is off.
@@ -269,11 +271,13 @@ async fn user_command_files_are_loaded_and_reloaded() {
     handle.await.unwrap().unwrap();
 }
 
-/// A stand-in for hikari-voice: it hears "shut down the computer", reports
+/// A stand-in for hikari-voice: it overhears a remark not meant for Hikari
+/// (which must get no reply), then hears "shut down the computer", reports
 /// each reply as spoken, answers "no" when asked to listen, and logs requests.
 const FAKE_WORKER: &str = r#"#!/bin/sh
 log="$(dirname "$0")/requests.log"
 echo '{"type":"ready","microphone":"fake","speaker":"fake","wake":true,"stt":"fake","tts":"fake"}'
+echo '{"type":"heard","text":"could you pass me the salt","answer":false,"overheard":true}'
 echo '{"type":"wake"}'
 echo '{"type":"heard","text":"shut down the computer","answer":false}'
 while read -r line; do
@@ -324,7 +328,12 @@ async fn spoken_question_opens_an_answer_window() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let lines: Vec<&str> = text.lines().collect();
+    // Listening without the wake word follows the HUD: off while hidden, on
+    // once the wake word showed it.
+    let attend: Vec<&str> = text.lines().filter(|l| l.contains(r#""type":"attend""#)).collect();
+    assert!(attend.first().is_some_and(|l| l.contains(r#""on":false"#)), "{text}");
+    assert!(attend.iter().any(|l| l.contains(r#""on":true"#)), "{text}");
+    let lines: Vec<&str> = text.lines().filter(|l| !l.contains(r#""type":"attend""#)).collect();
     assert!(lines.len() >= 3, "{text}");
     assert!(lines[0].contains(r#""type":"speak""#) && lines[0].contains("Shut down the computer now?"), "{text}");
     assert!(lines[1].contains(r#""type":"listen""#) && lines[1].contains("6.0"), "{text}");

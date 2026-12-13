@@ -10,7 +10,7 @@ use crate::voice::VoiceLink;
 use hikari_audio::{Event, Sound};
 use hikari_commands::schedule::{Item, Kind, Schedule};
 use hikari_commands::{Commands, Context, Effect, Response};
-use hikari_core::ipc::{Answer, Caption, CaptionKind, CommandInfo, Speaker, VoicePhase, VoiceState};
+use hikari_core::ipc::{Answer, Caption, CaptionKind, CommandInfo, Live, Speaker, VoicePhase, VoiceState};
 use hikari_intents::normalize::{strip_wake, tokens};
 use hikari_intents::{Level, Match, Part, Router};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,12 +29,22 @@ const RING_FOR: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Voice,
-    Typed { speak: bool },
+    /// Heard while the HUD listens openly, without the wake word: it may not
+    /// have been meant for Hikari, so only clear commands get a reply.
+    Overheard,
+    Typed {
+        speak: bool,
+    },
 }
 
 impl Source {
+    /// Said aloud rather than typed.
+    fn spoken(self) -> bool {
+        matches!(self, Source::Voice | Source::Overheard)
+    }
+
     fn speaks(self) -> bool {
-        matches!(self, Source::Voice | Source::Typed { speak: true })
+        matches!(self, Source::Voice | Source::Overheard | Source::Typed { speak: true })
     }
 }
 
@@ -168,6 +178,8 @@ pub struct Conversation {
     turn: tokio::sync::Mutex<()>,
     pub voice: VoiceLink,
     ringing: Arc<AtomicBool>,
+    /// Command examples, for suggestions while the user speaks.
+    examples: RwLock<Vec<crate::suggest::Example>>,
 }
 
 /// Collects one turn's output.
@@ -200,7 +212,7 @@ impl Out {
 impl Conversation {
     pub fn new(commands_dir: &std::path::Path, schedule: Arc<Schedule>, ctx: Context) -> Self {
         let (router, errors) = load_router(commands_dir);
-        Self {
+        let me = Self {
             router: RwLock::new(Arc::new(router)),
             spec_errors: Mutex::new(errors),
             commands: Arc::new(Commands::new(schedule, ctx)),
@@ -208,7 +220,19 @@ impl Conversation {
             turn: tokio::sync::Mutex::new(()),
             voice: VoiceLink::default(),
             ringing: Arc::new(AtomicBool::new(false)),
-        }
+            examples: RwLock::new(Vec::new()),
+        };
+        me.refresh_examples();
+        me
+    }
+
+    fn refresh_examples(&self) {
+        *self.examples.write().unwrap_or_else(|e| e.into_inner()) = crate::suggest::examples(&self.list(None));
+    }
+
+    /// Commands that what is being said may be heading for.
+    pub fn suggest(&self, partial: &str) -> Vec<hikari_core::ipc::Suggestion> {
+        crate::suggest::suggest(&self.examples.read().unwrap_or_else(|e| e.into_inner()), partial, 5)
     }
 
     fn talk(&self) -> MutexGuard<'_, Talk> {
@@ -227,6 +251,7 @@ impl Conversation {
         }
         *self.router.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(router);
         *self.spec_errors.lock().unwrap_or_else(|e| e.into_inner()) = errors;
+        self.refresh_examples();
     }
 
     pub fn warnings(&self) -> Vec<String> {
@@ -311,7 +336,7 @@ impl Conversation {
         let all = tokens(text);
         let bare_wake = strip_wake(&all).iter().all(|w| w == "|");
         let parts = if bare_wake && !answered { Vec::new() } else { parts };
-        if parts.is_empty() && !answered {
+        if parts.is_empty() && !answered && source != Source::Overheard {
             // Just "Hikari": invite the request.
             out.say.push("Yes?".into());
             out.question = true;
@@ -334,6 +359,12 @@ impl Conversation {
         let mut parts = parts.into_iter();
         while let Some(part) = parts.next() {
             let level = part.level(&router.thresholds);
+            let quiet = source == Source::Overheard && level != Level::High;
+            if quiet {
+                // Probably not meant for Hikari; the transcript shows what was heard.
+                tracing::debug!("overheard, not acting: {:?}", part.best().map(|b| &b.phrase));
+                continue;
+            }
             let Some(best) = part.best().cloned() else {
                 if !said_not_sure {
                     out.say.push(NOT_SURE.into());
@@ -366,7 +397,7 @@ impl Conversation {
                         m: best,
                         rest: parts.collect(),
                         asked: Instant::now(),
-                        typed: !matches!(source, Source::Voice),
+                        typed: !source.spoken(),
                     });
                     return;
                 }
@@ -421,8 +452,11 @@ impl Conversation {
     /// Show and speak an answer.
     pub fn deliver(&self, daemon: &Arc<Daemon>, answer: &Answer, source: Source) {
         if answer.say.is_empty() {
-            daemon.set_voice(VoiceState::default());
+            daemon.set_voice(daemon.rest_voice());
             return;
+        }
+        if source.spoken() {
+            daemon.push_transcript(false, Speaker::Hikari, &answer.say);
         }
         daemon.set_caption(Some(Caption {
             text: answer.say.clone(),
@@ -433,7 +467,7 @@ impl Conversation {
         match id {
             Some(id) if answer.question => self.talk().question_id = Some(id),
             Some(_) => {}
-            None => daemon.set_voice(VoiceState::default()),
+            None => daemon.set_voice(daemon.rest_voice()),
         }
     }
 
@@ -489,6 +523,7 @@ impl Conversation {
                 );
                 tracing::info!("voice {s}");
                 self.voice.set_status(s);
+                daemon.sync_attention();
             }
             Event::Wake => {
                 // Reacting to an alarm with "Hikari…" silences it.
@@ -505,15 +540,22 @@ impl Conversation {
                 }
             }
             Event::Thinking => daemon.set_voice(VoiceState { phase: VoicePhase::Thinking, ..Default::default() }),
-            Event::Heard { text, answer: _ } => {
+            Event::Partial { text } => {
+                let suggestions = self.suggest(&text);
+                daemon.set_live(Some(Live { text, suggestions }));
+            }
+            Event::Heard { text, answer: _, overheard } => {
                 tracing::info!("heard: {text}");
+                daemon.set_live(None);
+                daemon.push_transcript(true, Speaker::Hikari, &text);
                 daemon.set_caption(Some(Caption {
                     text: text.clone(),
                     kind: CaptionKind::Heard,
                     speaker: Speaker::Hikari,
                 }));
-                let answer = self.respond(daemon, &text, Source::Voice).await;
-                self.deliver(daemon, &answer, Source::Voice);
+                let source = if overheard { Source::Overheard } else { Source::Voice };
+                let answer = self.respond(daemon, &text, source).await;
+                self.deliver(daemon, &answer, source);
             }
             Event::NothingHeard { answer } => {
                 if answer {
@@ -524,7 +566,8 @@ impl Conversation {
                         t.pending = None;
                     }
                 }
-                daemon.set_voice(VoiceState::default());
+                daemon.set_live(None);
+                daemon.set_voice(daemon.rest_voice());
                 if phase == VoicePhase::Listening {
                     daemon.set_caption(None);
                 }
@@ -533,7 +576,7 @@ impl Conversation {
                 daemon.set_voice(VoiceState { phase: VoicePhase::Speaking, ..Default::default() })
             }
             Event::Spoke { id, interrupted } => {
-                daemon.set_voice(VoiceState::default());
+                daemon.set_voice(daemon.rest_voice());
                 let ask = {
                     let mut t = self.talk();
                     let ask = t.question_id == Some(id) && !interrupted;

@@ -4,7 +4,8 @@ use crate::anim::OrbMotion;
 use crate::clock::{self, ClockText};
 use crate::core_hud::{CoreHud, Link, Model};
 use crate::link::{self, Outbox};
-use hikari_core::ipc::{Caption, FromShell, Screen, ShellSetup, ToShell, VoicePhase, VoiceState};
+use crate::meter::Meter;
+use hikari_core::ipc::{Caption, FromShell, Live, Screen, ShellSetup, ToShell, TranscriptLine, VoicePhase, VoiceState};
 use iced::widget::canvas::{self, Cache};
 use iced::window::{self, Level, Position};
 use iced::{Element, Length, Point, Size, Subscription, Task, keyboard};
@@ -30,6 +31,9 @@ pub struct Preview {
     pub caption: Option<Caption>,
     /// Save a PNG after this many seconds, then exit.
     pub screenshot: Option<(PathBuf, f32)>,
+    /// A sample conversation to show.
+    pub transcript: Vec<TranscriptLine>,
+    pub live: Option<Live>,
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +59,12 @@ pub struct App {
     motion: OrbMotion,
     voice: VoiceState,
     caption: Option<Caption>,
+    /// The level bars under the orb.
+    meter: Meter,
+    /// The recent conversation, oldest first.
+    transcript: Vec<TranscriptLine>,
+    /// What is being said right now, with suggestions.
+    live: Option<Live>,
     link: Link,
     outbox: Option<Outbox>,
     zone: TimeZone,
@@ -86,6 +96,9 @@ impl App {
             motion: OrbMotion::default(),
             voice: VoiceState::default(),
             caption: None,
+            meter: Meter::default(),
+            transcript: opts.preview.as_ref().map(|p| p.transcript.clone()).unwrap_or_default(),
+            live: opts.preview.as_ref().and_then(|p| p.live.clone()),
             outbox: None,
             clock: ClockText::default(),
             zone,
@@ -353,6 +366,14 @@ impl App {
                 self.caption = c;
                 Task::none()
             }
+            ToShell::Transcript(lines) => {
+                self.transcript = lines;
+                Task::none()
+            }
+            ToShell::Live(live) => {
+                self.live = live;
+                Task::none()
+            }
             ToShell::Quit => iced::exit(),
         }
     }
@@ -362,6 +383,9 @@ impl App {
         self.refresh_clock();
         let reduced = self.setup.as_ref().is_some_and(|s| s.ui.reduced_motion);
         self.motion.update(&self.voice, dt, reduced);
+        // The bars show the microphone only: while Hikari speaks they rest.
+        let heard = if self.voice.phase == VoicePhase::Listening { self.voice.level } else { 0.0 };
+        self.meter.update(heard, dt);
 
         let target = if self.want_visible { 1.0 } else { 0.0 };
         let speed = match (reduced, self.want_visible) {
@@ -416,7 +440,11 @@ impl App {
         let ui = &setup.ui;
         let transitioning = (self.reveal - if self.want_visible { 1.0 } else { 0.0 }).abs() > 1e-3;
         let demo_loop = self.opts.preview.as_ref().is_some_and(|p| p.voice.is_none());
-        let busy = transitioning || !self.motion.settled(&self.voice) || demo_loop;
+        let busy = transitioning
+            || !self.motion.settled(&self.voice)
+            || self.meter.active()
+            || self.live.is_some()
+            || demo_loop;
         let fps = if busy {
             ui.active_fps
         } else if ui.reduced_motion {
@@ -453,6 +481,9 @@ impl App {
             motion: &self.motion,
             voice: &self.voice,
             caption: self.caption.as_ref(),
+            bars: self.meter.bars(),
+            transcript: &self.transcript,
+            live: self.live.as_ref(),
             reveal: self.reveal,
             time: self.started.elapsed().as_secs_f32(),
             link: self.link,

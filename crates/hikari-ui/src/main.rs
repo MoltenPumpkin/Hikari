@@ -34,6 +34,9 @@ struct Args {
     /// Preview: a caption under the orb.
     #[arg(long, requires = "preview")]
     caption: Option<String>,
+    /// Preview: fill the transcript and suggestions with a sample conversation.
+    #[arg(long, requires = "preview")]
+    conversation: bool,
     /// Preview: save a PNG of the window, then exit.
     #[arg(long, requires = "preview", value_name = "FILE")]
     screenshot: Option<PathBuf>,
@@ -93,6 +96,8 @@ fn main() -> anyhow::Result<()> {
                 voice: args.state.map(|phase| VoiceState { phase, speaker, level: 0.0 }),
                 caption: args.caption.map(|text| Caption { text, kind, speaker }),
                 screenshot: args.screenshot.map(|p| (p, args.after)),
+                transcript: if args.conversation { hikari_core::demo::sample_transcript() } else { Vec::new() },
+                live: args.conversation.then(hikari_core::demo::sample_live),
             }),
         }
     } else {

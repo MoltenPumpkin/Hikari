@@ -18,6 +18,8 @@ pub enum Request {
     Listen { seconds: f32 },
     /// Stop listening and go back to waiting for the wake word.
     StopListening,
+    /// Listen to every phrase without the wake word (while the HUD shows), or stop.
+    Attend { on: bool },
     /// Play a short sound.
     Chime { sound: Sound },
     /// Exit cleanly.
@@ -53,8 +55,17 @@ pub enum Event {
     SpeechStarted,
     /// The request was recorded and is being transcribed.
     Thinking,
-    /// What was said. `answer` is true when this was heard in an answer window.
-    Heard { text: String, answer: bool },
+    /// The words so far, while someone is still speaking.
+    Partial { text: String },
+    /// What was said. `answer` is true when this was heard in an answer window;
+    /// `overheard` when it was heard while listening openly and did not start
+    /// with the wake word, so it may not have been meant for Hikari.
+    Heard {
+        text: String,
+        answer: bool,
+        #[serde(default)]
+        overheard: bool,
+    },
     /// Nothing was said before the window closed.
     NothingHeard { answer: bool },
     /// Microphone level (0 to 1) while listening, or the voice level while speaking.
@@ -100,7 +111,7 @@ mod tests {
         let mut buf = Vec::new();
         write_line(&mut buf, &Request::Speak { id: 3, text: "Hello".into() }).unwrap();
         write_line(&mut buf, &Request::Chime { sound: Sound::Wake }).unwrap();
-        write_line(&mut buf, &Event::Heard { text: "set a timer".into(), answer: false }).unwrap();
+        write_line(&mut buf, &Event::Heard { text: "set a timer".into(), answer: false, overheard: false }).unwrap();
         let text = String::from_utf8(buf.clone()).unwrap();
         assert!(text.starts_with("{\"type\":\"speak\",\"id\":3"), "{text}");
         let mut r = std::io::Cursor::new(buf);

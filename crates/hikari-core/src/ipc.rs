@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -112,6 +112,35 @@ pub struct Caption {
     pub text: String,
     pub kind: CaptionKind,
     pub speaker: Speaker,
+}
+
+/// One line of the conversation, for the transcript beside the orb.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptLine {
+    /// Said by the user (else by `speaker`).
+    pub you: bool,
+    pub speaker: Speaker,
+    pub text: String,
+    /// Local time, `HH:MM`.
+    pub time: String,
+}
+
+/// Words being spoken right now, with commands they might be heading for.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Live {
+    pub text: String,
+    pub suggestions: Vec<Suggestion>,
+}
+
+/// A command that matches what is being said.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// An example phrase for the command.
+    pub phrase: String,
+    /// How many of its leading words have already been said.
+    pub matched: usize,
+    /// What the command does.
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +282,10 @@ pub enum ToShell {
     Visible(bool),
     Voice(VoiceState),
     Caption(Option<Caption>),
+    /// The recent conversation, oldest first.
+    Transcript(Vec<TranscriptLine>),
+    /// What is being said right now; `None` when nobody is speaking.
+    Live(Option<Live>),
     /// Exit cleanly (the daemon is stopping).
     Quit,
 }

@@ -1,7 +1,7 @@
 //! The orb demo: a short script that walks through every voice state, used by
 //! `hikari demo` and by `hikari-shell --preview` until the voice loop exists.
 
-use crate::ipc::{Caption, CaptionKind, Speaker, VoicePhase, VoiceState};
+use crate::ipc::{Caption, CaptionKind, Live, Speaker, Suggestion, TranscriptLine, VoicePhase, VoiceState};
 
 struct Step {
     phase: VoicePhase,
@@ -76,6 +76,47 @@ pub fn state_at(t: f32) -> (VoiceState, Option<Caption>) {
         start += step.secs;
     }
     (VoiceState::default(), None)
+}
+
+/// A short sample conversation for previews and screenshots.
+pub fn sample_transcript() -> Vec<TranscriptLine> {
+    let line = |you, speaker, text: &str, time: &str| TranscriptLine {
+        you,
+        speaker,
+        text: text.to_string(),
+        time: time.to_string(),
+    };
+    vec![
+        line(true, Speaker::Hikari, "What time is it?", "09:41"),
+        line(false, Speaker::Hikari, "It's 9:41.", "09:41"),
+        line(true, Speaker::Hikari, "Set the volume to 40 percent and open Firefox", "09:42"),
+        line(false, Speaker::Hikari, "Volume 40%. Opening Firefox.", "09:42"),
+        line(true, Speaker::Hikari, "Ask Claude for a haiku about winter", "09:44"),
+        line(
+            false,
+            Speaker::Claude,
+            "Claude says... Frost on the window, the kettle starts its soft song, the morning holds still.",
+            "09:44",
+        ),
+    ]
+}
+
+/// Words being spoken right now, with what they may become, for previews.
+pub fn sample_live() -> Live {
+    let s = |phrase: &str, matched, summary: &str| Suggestion {
+        phrase: phrase.to_string(),
+        matched,
+        summary: summary.to_string(),
+    };
+    Live {
+        text: "Turn the brightness".to_string(),
+        suggestions: vec![
+            s("turn the brightness up", 3, "Raise screen brightness"),
+            s("turn the brightness down", 3, "Lower screen brightness"),
+            s("set brightness to 50 percent", 1, "Set screen brightness"),
+            s("turn on night light", 1, "Warm the screen colours"),
+        ],
+    }
 }
 
 /// A plausible speech envelope: syllable-rate pulses under a slower phrase swell.

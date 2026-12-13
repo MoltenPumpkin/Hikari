@@ -31,8 +31,6 @@ pub struct OrbMotion {
     pub speak: f32,
     /// How much Claude's colour applies.
     pub claude: f32,
-    /// Smoothed audio level.
-    pub level: f32,
     /// Integrated rotations, so speed changes never make rings jump.
     pub spin_inner: f32,
     pub spin_segments: f32,
@@ -56,8 +54,6 @@ impl OrbMotion {
         self.think = approach(self.think, t, dt, rate);
         self.speak = approach(self.speak, s, dt, rate);
         self.claude = approach(self.claude, c, dt, rate);
-        let level = target.level.clamp(0.0, 1.0);
-        self.level = approach(self.level, level, dt, if level > self.level { 24.0 } else { 6.0 });
         if reduced_motion {
             return;
         }
@@ -65,14 +61,16 @@ impl OrbMotion {
         self.spin_inner += dt * (0.10 + 1.3 * think);
         self.spin_segments -= dt * (0.06 + 2.1 * think);
         self.spin_sweep += dt * 3.2;
-        self.ripple += dt * (0.55 + 1.4 * self.level) * self.speak.max(0.05);
+        self.ripple += dt * 0.75 * self.speak.max(0.05);
     }
 
-    /// True when nothing would visibly change without new input.
+    /// True when nothing would visibly change without new input. The orb
+    /// does not follow the voice level (the level bars do), so it settles
+    /// while listening too.
     pub fn settled(&self, target: &VoiceState) -> bool {
         let [l, t, s, c] = Self::targets(target);
-        target.phase == VoicePhase::Idle
-            && [(self.listen, l), (self.think, t), (self.speak, s), (self.claude, c), (self.level, target.level)]
+        matches!(target.phase, VoicePhase::Idle | VoicePhase::Listening)
+            && [(self.listen, l), (self.think, t), (self.speak, s), (self.claude, c)]
                 .iter()
                 .all(|(a, b)| (a - b).abs() < 0.004)
     }

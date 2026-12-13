@@ -5,8 +5,8 @@ use hikari_commands::Context;
 use hikari_commands::schedule::Schedule;
 use hikari_core::config::{self, Config};
 use hikari_core::ipc::{
-    Caption, CaptionKind, ClockFacts, Reply, Request, SessionFacts, ShellSetup, ShellStatus, Speaker, Status,
-    ThemeSummary, ToShell, VoiceState,
+    Caption, CaptionKind, ClockFacts, Live, Reply, Request, SessionFacts, ShellSetup, ShellStatus, Speaker, Status,
+    ThemeSummary, ToShell, TranscriptLine, VoicePhase, VoiceState,
 };
 use hikari_core::paths::Paths;
 use hikari_core::profile::SystemProfile;
@@ -27,6 +27,10 @@ pub struct Inner {
     pub visible: bool,
     pub voice: VoiceState,
     pub caption: Option<Caption>,
+    /// The recent conversation, oldest first.
+    pub transcript: Vec<TranscriptLine>,
+    /// What is being said right now.
+    pub live: Option<Live>,
     pub shell: ShellStatus,
     /// The last setup sent to shells.
     pub setup: ShellSetup,
@@ -61,6 +65,8 @@ impl Daemon {
             visible,
             voice: VoiceState::default(),
             caption: None,
+            transcript: Vec::new(),
+            live: None,
             shell: ShellStatus::Starting,
             setup: placeholder_setup(),
             setup_warnings: Vec::new(),
@@ -105,6 +111,8 @@ impl Daemon {
             ToShell::Setup(Box::new(inner.setup.clone())),
             ToShell::Voice(inner.voice),
             ToShell::Caption(inner.caption.clone()),
+            ToShell::Transcript(inner.transcript.clone()),
+            ToShell::Live(inner.live.clone()),
             ToShell::Visible(inner.visible),
         ];
         (snapshot, rx)
@@ -159,10 +167,73 @@ impl Daemon {
     }
 
     pub fn set_visible(&self, visible: bool) {
+        let changed = {
+            let mut inner = self.lock();
+            let changed = inner.visible != visible;
+            if changed {
+                inner.visible = visible;
+                self.broadcast(ToShell::Visible(visible));
+            }
+            changed
+        };
+        if changed {
+            self.sync_attention();
+        }
+    }
+
+    /// Whether Hikari treats everything said as a request: the HUD is showing,
+    /// `voice.listen_while_visible` is on and the speech worker is running.
+    pub fn attending(&self) -> bool {
+        let on = {
+            let inner = self.lock();
+            inner.visible && inner.config.voice.enabled && inner.config.voice.listen_while_visible
+        };
+        on && self.talk.voice.is_running()
+    }
+
+    /// The orb's state when nothing is happening: listening while attending.
+    pub fn rest_voice(&self) -> VoiceState {
+        let phase = if self.attending() { VoicePhase::Listening } else { VoicePhase::Idle };
+        VoiceState { phase, ..VoiceState::default() }
+    }
+
+    /// Tell the speech worker whether to listen openly, and show it.
+    pub fn sync_attention(&self) {
+        let on = self.attending();
+        self.talk.voice.send(hikari_audio::Request::Attend { on });
+        let phase = self.lock().voice.phase;
+        match (on, phase) {
+            (true, VoicePhase::Idle) | (false, VoicePhase::Listening) => self.set_voice(self.rest_voice()),
+            _ => {}
+        }
+        if !on {
+            self.set_live(None);
+        }
+    }
+
+    /// Add a line to the transcript, keeping the most recent 40.
+    pub fn push_transcript(&self, you: bool, speaker: Speaker, text: &str) {
         let mut inner = self.lock();
-        if inner.visible != visible {
-            inner.visible = visible;
-            self.broadcast(ToShell::Visible(visible));
+        let zone =
+            jiff::tz::TimeZone::get(&inner.setup.clock.timezone).unwrap_or_else(|_| jiff::tz::TimeZone::system());
+        let now = jiff::Timestamp::now().to_zoned_datetime(zone);
+        let (h, m) = (now.hour(), now.minute());
+        let time = if inner.setup.clock.clock_24h {
+            format!("{h:02}:{m:02}")
+        } else {
+            format!("{}:{m:02}", if h % 12 == 0 { 12 } else { h % 12 })
+        };
+        inner.transcript.push(TranscriptLine { you, speaker, text: text.to_string(), time });
+        let excess = inner.transcript.len().saturating_sub(40);
+        inner.transcript.drain(..excess);
+        self.broadcast(ToShell::Transcript(inner.transcript.clone()));
+    }
+
+    pub fn set_live(&self, live: Option<Live>) {
+        let mut inner = self.lock();
+        if inner.live != live {
+            inner.live = live.clone();
+            self.broadcast(ToShell::Live(live));
         }
     }
 

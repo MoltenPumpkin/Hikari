@@ -71,6 +71,9 @@ pub struct VoiceConfig {
     pub speaker: String,
     /// How readily the wake word fires, from 0 (strict) to 1 (eager).
     pub wake_sensitivity: f32,
+    /// While the HUD is showing, treat everything said as a request, with no
+    /// need for the wake word.
+    pub listen_while_visible: bool,
     /// Speech recognition model: `auto` or a folder name under
     /// `~/.local/share/hikari/voice/stt`, such as `moonshine-base-en`.
     pub stt_model: String,
@@ -99,6 +102,7 @@ impl Default for VoiceConfig {
             microphone: "auto".into(),
             speaker: "auto".into(),
             wake_sensitivity: 0.65,
+            listen_while_visible: true,
             stt_model: "auto".into(),
             tts_voice: "auto".into(),
             speech_rate: 1.0,

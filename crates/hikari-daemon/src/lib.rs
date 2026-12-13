@@ -10,6 +10,7 @@ pub mod conversation;
 pub mod demo;
 pub mod server;
 pub mod state;
+pub mod suggest;
 pub mod supervisor;
 pub mod voice;
 

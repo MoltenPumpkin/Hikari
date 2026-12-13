@@ -1242,6 +1242,7 @@ dependencies = [
  "hikari-detect",
  "hikari-display",
  "hikari-intents",
+ "jiff",
  "libc",
  "serde_json",
  "tempfile",

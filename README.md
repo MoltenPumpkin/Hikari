@@ -82,13 +82,17 @@ login, so until you next log in use the full path, `~/.local/bin/hikari toggle`
 | `hikari install` / `uninstall` | Copy the programs to `~/.local/bin` and add it to PATH, or undo that (`--system` for `/usr/local/bin`) |
 
 The HUD shows the time and date in your locale's format, a greeting, the orb,
-what Hikari heard or is saying, and a ruler marking how far through the day
-you are. The orb has four states (idle, listening, thinking, speaking) and
+a row of level bars that move with your voice, what Hikari heard or is saying,
+and a ruler marking how far through the day you are. On the left, a transcript
+shows everything said since the service started, your words appearing as you
+speak them; on the right, while you talk, commands that match what you have
+said so far. The orb has four states (idle, listening, thinking, speaking) and
 turns violet whenever Claude is the one thinking or speaking.
 
 `hikari-shell --preview` opens the HUD in a normal window without the service,
-looping the demo. Add `--theme phosphor`, `--state thinking --claude`, or
-`--screenshot hud.png` to save an image.
+looping the demo. Add `--theme phosphor`, `--state thinking --claude`,
+`--conversation` for a sample transcript, or `--screenshot hud.png` to save an
+image.
 
 ## Talk to Hikari
 
@@ -97,6 +101,13 @@ Say **"Hikari"**, then your request. The orb lights up while it listens:
 > Hikari, set a timer for 10 minutes.
 > Hikari, what's 15 percent of 80, and then turn the volume down.
 > Hikari, remind me to call Mum at 6 pm.
+
+While the HUD is on screen Hikari listens all the time, so you can skip the
+wake word: just say "what time is it". Without the wake word, only a request
+that clearly matches a command gets a reply, so talk not meant for Hikari is
+shown in the transcript and otherwise left alone. Hiding the HUD goes back to
+waiting for "Hikari" (set `voice.listen_while_visible = false` to always need
+it).
 
 Several requests can share one sentence. Anything that is hard to undo
 (shutting down, restarting, logging out) is always confirmed first, and for a
@@ -127,8 +138,8 @@ small keyword spotter listens for "Hikari", Silero VAD hears when you stop
 speaking, [Moonshine](https://github.com/usefulsensors/moonshine) transcribes
 the request, and a [Piper](https://github.com/rhasspy/piper) voice replies.
 The recogniser loads the moment the wake word fires, while you are still
-talking (your words are buffered meanwhile), and unloads after five idle
-minutes. The speech engine runs in its own process, `hikari-voice`, which the
+talking (your words are buffered meanwhile), stays loaded while the HUD is
+shown, and unloads after five idle minutes. The speech engine runs in its own process, `hikari-voice`, which the
 service restarts if it ever stops.
 
 ### Themes

@@ -7,7 +7,9 @@ use crate::clock::ClockText;
 use crate::hud::{self, Anchor, Label, color, glow_stroke};
 use crate::orb;
 use hikari_core::color::Rgba;
-use hikari_core::ipc::{Caption, CaptionKind, Screen, ShellSetup, Speaker, VoicePhase, VoiceState};
+use hikari_core::ipc::{
+    Caption, CaptionKind, Live, Screen, ShellSetup, Speaker, TranscriptLine, VoicePhase, VoiceState,
+};
 use iced::font::Weight;
 use iced::widget::canvas::{self, Cache, Frame, Geometry, Path};
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
@@ -30,6 +32,12 @@ pub struct Model<'a> {
     pub motion: &'a OrbMotion,
     pub voice: &'a VoiceState,
     pub caption: Option<&'a Caption>,
+    /// The voice level bars, 0..1 each.
+    pub bars: &'a [f32],
+    /// The recent conversation, oldest first.
+    pub transcript: &'a [TranscriptLine],
+    /// What is being said right now.
+    pub live: Option<&'a Live>,
     /// Open/close progress, 0..1.
     pub reveal: f32,
     pub time: f32,
@@ -93,8 +101,8 @@ impl Layout {
         let u = (size.width / 1920.0).min(size.height / 1080.0).max(0.2);
         let ts = (setup.session.text_scale as f32).clamp(0.75, 2.0);
         let margin = 40.0 * u;
-        let center = Point::new(size.width / 2.0, size.height / 2.0 + 30.0 * u);
-        let orb_r = 225.0 * u;
+        let center = Point::new(size.width / 2.0, size.height / 2.0 + 16.0 * u);
+        let orb_r = 218.0 * u;
         Self {
             size,
             u,
@@ -295,12 +303,31 @@ fn draw_live(f: &mut Frame, m: &Model<'_>, l: &Layout) {
 
     // State under the orb.
     let (state, state_color) = state_label(m.voice, th);
-    let sy = l.center.y + l.orb_r + 46.0 * u;
+    let sy = l.center.y + l.orb_r + 40.0 * u;
     let sl = l.micro(sans, 12.5, state_color, fade);
     let sw = sl.draw(f, &state, Point::new(l.center.x + 9.0 * u, sy), Anchor::Center);
     let dot = Point::new(l.center.x - sw / 2.0 - 6.0 * u, sy);
     hud::radial_glow(f, dot, 8.0 * u, state_color, 0.6 * fade);
     f.fill(&Path::circle(dot, 2.6 * u), color(state_color, fade));
+
+    // The voice level bars.
+    let armed = if m.voice.phase == VoicePhase::Listening { 1.0 } else { 0.0 };
+    crate::meter::draw(
+        f,
+        m.bars,
+        Point::new(l.center.x, sy + 30.0 * u),
+        300.0 * u,
+        34.0 * u,
+        u,
+        c.secondary,
+        c.primary,
+        th.glow,
+        armed,
+        fade,
+    );
+
+    draw_transcript(f, m, l, fade);
+    draw_suggestions(f, m, l, fade);
 
     // Caption: what was heard (quoted, dim) or what is being said.
     if let Some(cap) = m.caption {
@@ -309,21 +336,21 @@ fn draw_live(f: &mut Frame, m: &Model<'_>, l: &Layout) {
             (CaptionKind::Said, Speaker::Claude) => (cap.text.clone(), color(c.claude.mix(c.text, 0.35), fade)),
             (CaptionKind::Said, Speaker::Hikari) => (cap.text.clone(), color(c.text, fade)),
         };
-        let label = Label { family: sans, weight: Weight::Light, size: 25.0 * u * l.ts, tracking: 0.0, color: tone };
-        let mut lines = hud::wrap(&label, &text, 1100.0 * u);
-        if lines.len() > 3 {
-            lines.truncate(3);
-            lines[2].push('…');
+        let label = Label { family: sans, weight: Weight::Light, size: 22.0 * u * l.ts, tracking: 0.0, color: tone };
+        let mut lines = hud::wrap(&label, &text, 820.0 * u);
+        if lines.len() > 2 {
+            lines.truncate(2);
+            lines[1].push('…');
         }
-        let line_h = 34.0 * u * l.ts;
+        let line_h = 27.0 * u * l.ts;
         for (i, line) in lines.iter().enumerate() {
-            label.draw(f, line, Point::new(l.center.x, sy + 44.0 * u + i as f32 * line_h), Anchor::Center);
+            label.draw(f, line, Point::new(l.center.x, sy + 70.0 * u + i as f32 * line_h), Anchor::Center);
         }
     } else if m.voice.phase == VoicePhase::Idle {
         l.micro(sans, 10.0, c.text_dim, 0.7 * fade).draw(
             f,
             "ESC TO HIDE",
-            Point::new(l.center.x, sy + 40.0 * u),
+            Point::new(l.center.x, sy + 70.0 * u),
             Anchor::Center,
         );
     }
@@ -333,6 +360,148 @@ fn draw_live(f: &mut Frame, m: &Model<'_>, l: &Layout) {
     let marker = Path::line(Point::new(x, l.ruler_y - 22.0 * u), Point::new(x, l.ruler_y + 4.0 * u));
     glow_stroke(f, &marker, c.primary, 1.6 * u, fade, th.glow);
     f.fill(&Path::circle(Point::new(x, l.ruler_y - 24.0 * u), 2.6 * u), color(c.primary, fade));
+}
+
+/// Width of the side panels.
+const PANEL_W: f32 = 400.0;
+
+/// The panels' header: a spaced label over a rule, with an optional note on the right.
+fn panel_header(f: &mut Frame, m: &Model<'_>, l: &Layout, x: f32, title: &str, note: &str, alpha: f32) -> f32 {
+    let th = &m.setup.theme;
+    let c = &th.colors;
+    let u = l.u;
+    let y = l.center.y - 250.0 * u;
+    l.micro(&th.fonts.sans, 11.0, c.primary, alpha).draw(f, title, Point::new(x, y), Anchor::Left);
+    if !note.is_empty() {
+        l.micro(&th.fonts.sans, 9.5, c.text_dim, alpha).draw(f, note, Point::new(x + PANEL_W * u, y), Anchor::Right);
+    }
+    let rule = Path::line(Point::new(x, y + 15.0 * u), Point::new(x + PANEL_W * u, y + 15.0 * u));
+    glow_stroke(f, &rule, c.secondary, 1.0 * u, 0.4 * alpha, th.glow * 0.3);
+    f.fill(&Path::rectangle(Point::new(x, y + 13.5 * u), Size::new(36.0 * u, 3.0 * u)), color(c.primary, alpha));
+    y + 15.0 * u
+}
+
+/// Left: what was said, newest at the bottom, with the words being spoken now
+/// below it.
+fn draw_transcript(f: &mut Frame, m: &Model<'_>, l: &Layout, fade: f32) {
+    let th = &m.setup.theme;
+    let c = &th.colors;
+    let u = l.u;
+    let sans = th.fonts.sans.as_str();
+    let x = l.margin + 22.0 * u;
+    let top = panel_header(f, m, l, x, "TRANSCRIPT", "", fade) + 22.0 * u;
+    let bottom = l.center.y + 250.0 * u;
+    let text_label = |tone: Rgba, alpha: f32| Label {
+        family: sans,
+        weight: Weight::Light,
+        size: 16.0 * u * l.ts,
+        tracking: 0.0,
+        color: color(tone, alpha),
+    };
+    let line_h = 22.0 * u * l.ts;
+    let meta_h = 18.0 * u;
+    let gap = 16.0 * u;
+
+    // Lay out from the bottom up: the live line, then the newest lines.
+    let mut y = bottom;
+    let mut entries: Vec<(String, Rgba, String, Rgba, bool)> = Vec::new();
+    if let Some(live) = m.live {
+        entries.push(("YOU · NOW".into(), c.secondary, live.text.clone(), c.text, true));
+    }
+    for line in m.transcript.iter().rev() {
+        let (who, tone, text_tone) = match (line.you, line.speaker) {
+            (true, _) => ("YOU", c.secondary, c.text.mix(c.text_dim, 0.25)),
+            (false, Speaker::Claude) => ("CLAUDE", c.claude, c.claude.mix(c.text, 0.5)),
+            (false, Speaker::Hikari) => ("HIKARI", c.primary, c.text_dim),
+        };
+        entries.push((format!("{who} · {}", line.time), tone, line.text.clone(), text_tone, false));
+    }
+    if entries.is_empty() {
+        let hint =
+            if m.voice.phase == VoicePhase::Listening { "LISTENING · SPEAK FREELY" } else { "NOTHING SAID YET" };
+        l.micro(sans, 10.0, c.text_dim, 0.7 * fade).draw(f, hint, Point::new(x, top + 6.0 * u), Anchor::Left);
+        return;
+    }
+    for (k, (meta, meta_tone, text, text_tone, live)) in entries.into_iter().enumerate() {
+        let label = text_label(text_tone, 1.0);
+        let mut lines = hud::wrap(&label, &text, PANEL_W * u);
+        if lines.len() > 3 {
+            // Keep the end of what is being said, the start of what was said.
+            if live {
+                lines.drain(..lines.len() - 3);
+                lines[0].insert(0, '…');
+            } else {
+                lines.truncate(3);
+                lines[2].push('…');
+            }
+        }
+        let h = meta_h + lines.len() as f32 * line_h;
+        if y - h < top {
+            break;
+        }
+        y -= h;
+        // Older lines fade toward the top.
+        let age = (k as f32 * 0.14).min(0.6);
+        let a = fade * (1.0 - age);
+        let meta_label = l.micro(sans, 9.5, meta_tone, a);
+        let mw = meta_label.draw(f, &meta, Point::new(x, y + 6.0 * u), Anchor::Left);
+        if live {
+            let pulse = 0.5 + 0.5 * (m.time * 5.0).sin();
+            f.fill(&Path::circle(Point::new(x + mw + 9.0 * u, y + 6.0 * u), 2.6 * u), color(c.secondary, a * pulse));
+        }
+        let label = text_label(text_tone, a);
+        for (i, line) in lines.iter().enumerate() {
+            let ly = y + meta_h + line_h * (i as f32 + 0.5);
+            let w = label.draw(f, line, Point::new(x, ly), Anchor::Left);
+            if live && i + 1 == lines.len() && (m.time * 2.0).fract() < 0.6 {
+                let caret = Path::rectangle(Point::new(x + w + 4.0 * u, ly - 8.0 * u), Size::new(2.0 * u, 16.0 * u));
+                f.fill(&caret, color(c.secondary, a));
+            }
+        }
+        y -= gap;
+    }
+}
+
+/// Right: commands that what is being said may be heading for, while speaking.
+fn draw_suggestions(f: &mut Frame, m: &Model<'_>, l: &Layout, fade: f32) {
+    let Some(live) = m.live.filter(|l| !l.suggestions.is_empty()) else { return };
+    let th = &m.setup.theme;
+    let c = &th.colors;
+    let u = l.u;
+    let sans = th.fonts.sans.as_str();
+    let x = l.size.width - l.margin - 22.0 * u - PANEL_W * u;
+    let mut y = panel_header(f, m, l, x, "SUGGESTIONS", "YOU CAN SAY", fade) + 30.0 * u;
+    let size = 17.0 * u * l.ts;
+    let said = Label { family: sans, weight: Weight::Normal, size, tracking: 0.0, color: color(c.primary, fade) };
+    let rest = Label { family: sans, weight: Weight::Light, size, tracking: 0.0, color: color(c.text, 0.85 * fade) };
+    for (i, s) in live.suggestions.iter().enumerate() {
+        let a = fade * (1.0 - i as f32 * 0.12);
+        // Bracket mark, then the phrase with the words already said lit.
+        let mark = Path::new(|b| {
+            b.move_to(Point::new(x + 6.0 * u, y - 9.0 * u));
+            b.line_to(Point::new(x, y - 9.0 * u));
+            b.line_to(Point::new(x, y + 9.0 * u));
+            b.line_to(Point::new(x + 6.0 * u, y + 9.0 * u));
+        });
+        glow_stroke(f, &mark, if i == 0 { c.primary } else { c.secondary }, 1.2 * u, 0.8 * a, th.glow * 0.4);
+        let words: Vec<&str> = s.phrase.split_whitespace().collect();
+        let n = s.matched.min(words.len());
+        let head = words[..n].join(" ");
+        let tail = words[n..].join(" ");
+        let mut px = x + 16.0 * u;
+        if !head.is_empty() {
+            px += Label { color: color(c.primary, a), ..said }.draw(f, &head, Point::new(px, y), Anchor::Left);
+            px += said.width(" ");
+        }
+        Label { color: color(c.text, 0.85 * a), ..rest }.draw(f, &tail, Point::new(px, y), Anchor::Left);
+        l.micro(sans, 9.0, c.text_dim, 0.85 * a).draw(
+            f,
+            &s.summary.to_uppercase(),
+            Point::new(x + 16.0 * u, y + 20.0 * u),
+            Anchor::Left,
+        );
+        y += 58.0 * u;
+    }
 }
 
 /// The words and colour under the orb.

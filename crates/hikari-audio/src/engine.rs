@@ -133,19 +133,31 @@ pub enum Heard {
     Listening,
     /// Speech began.
     SpeechStarted,
-    /// A finished request, ready to transcribe.
-    Utterance { audio: Vec<f32>, answer: bool },
+    /// A finished request, ready to transcribe. `open` when it was heard
+    /// without the wake word, while listening openly.
+    Utterance { audio: Vec<f32>, answer: bool, open: bool },
     /// The window closed with no speech.
     Nothing { answer: bool },
     /// Microphone level, 0 to 1.
     Level(f32),
 }
 
+/// Why the ears are recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// After the wake word.
+    Wake,
+    /// An answer window after a question.
+    Answer,
+    /// Open listening while the HUD is showing: every phrase is a request.
+    Open,
+}
+
 struct Session {
+    kind: Kind,
     audio: Vec<f32>,
     /// Samples at the start that came from before listening began.
     pre_roll: usize,
-    answer: bool,
     /// Give up if speech has not started by this many samples.
     wait_limit: usize,
     speech_from: Option<usize>,
@@ -153,6 +165,23 @@ struct Session {
     /// A short burst just after the wake word, likely the end of the word
     /// itself, held while waiting for the request proper.
     held: Option<usize>,
+    /// Audio length at the last partial transcript.
+    partial_at: usize,
+}
+
+impl Session {
+    fn answer(&self) -> bool {
+        self.kind == Kind::Answer
+    }
+
+    /// Where the request's audio starts, for speech that began at `from`.
+    fn start_of(&self, from: usize) -> usize {
+        // Speech that ran straight on from the wake word keeps everything
+        // heard since the word, as its start may be in there. Otherwise drop
+        // silence before the speech (the detector notices speech about half a
+        // second late, so keep that much).
+        if self.kind == Kind::Wake && from <= self.pre_roll + RATE / 2 { 0 } else { from.saturating_sub(RATE * 6 / 10) }
+    }
 }
 
 /// Turns microphone audio into wake events and finished requests.
@@ -165,6 +194,10 @@ pub struct Ears {
     chunks: u32,
     /// Ignore the wake word (while Hikari says its own name).
     pub mute_wake: bool,
+    /// Treat every phrase as a request, without the wake word.
+    pub attend: bool,
+    /// Hikari is speaking: open listening pauses so it does not hear itself.
+    pub paused: bool,
 }
 
 impl Ears {
@@ -177,6 +210,8 @@ impl Ears {
             session: None,
             chunks: 0,
             mute_wake: false,
+            attend: false,
+            paused: false,
         }
     }
 
@@ -184,15 +219,17 @@ impl Ears {
         self.wake.is_some()
     }
 
+    /// Recording a wake request or an answer (not just listening openly).
     pub fn is_listening(&self) -> bool {
-        self.session.is_some()
+        self.session.as_ref().is_some_and(|s| s.kind != Kind::Open)
     }
 
     /// Listen without the wake word for `window`. `answer` marks a reply to a question.
     pub fn listen(&mut self, window: Duration, answer: bool) -> Heard {
         // A little audio from just before, in case the answer came quickly.
         let pre = self.recent(RATE * 3 / 10);
-        self.start(pre, (window.as_secs_f32() * RATE as f32) as usize, answer);
+        let kind = if answer { Kind::Answer } else { Kind::Wake };
+        self.start(kind, pre, (window.as_secs_f32() * RATE as f32) as usize);
         Heard::Listening
     }
 
@@ -207,18 +244,31 @@ impl Ears {
         self.ring.iter().skip(self.ring.len() - n).copied().collect()
     }
 
-    fn start(&mut self, pre_roll: Vec<f32>, wait_limit: usize, answer: bool) {
+    fn start(&mut self, kind: Kind, pre_roll: Vec<f32>, wait_limit: usize) {
         self.vad.reset();
         let pre = pre_roll.len();
         self.session = Some(Session {
+            kind,
             audio: pre_roll,
             pre_roll: pre,
-            answer,
-            wait_limit: wait_limit + pre,
+            wait_limit: wait_limit.saturating_add(pre),
             speech_from: None,
             speaking: false,
             held: None,
+            partial_at: 0,
         });
+    }
+
+    /// The request so far, while someone is speaking and at least `every`
+    /// samples have come since the last call: for showing words as they are said.
+    pub fn partial(&mut self, every: usize) -> Option<Vec<f32>> {
+        let s = self.session.as_mut()?;
+        let from = s.speech_from.filter(|_| s.speaking)?;
+        if s.audio.len() < s.partial_at + every {
+            return None;
+        }
+        s.partial_at = s.audio.len();
+        Some(s.audio[s.start_of(from)..].to_vec())
     }
 
     /// Feed the next chunk of 16 kHz audio.
@@ -230,6 +280,11 @@ impl Ears {
             }
             self.ring.push_back(s);
         }
+        // Open listening stops while Hikari speaks, so it does not hear itself;
+        // the wake word still works then, to interrupt.
+        if self.paused && self.session.as_ref().is_some_and(|s| s.kind == Kind::Open) {
+            self.stop();
+        }
         if self.session.is_none() {
             let mute = self.mute_wake;
             if let Some(d) = self.wake.as_mut().and_then(|w| w.accept(chunk)).filter(|_| !mute) {
@@ -238,10 +293,14 @@ impl Ears {
                     .unwrap_or((self.settings.pre_roll.as_secs_f32() * RATE as f32) as usize)
                     .min(RATE * 3 / 2);
                 let pre = self.recent(pre);
-                self.start(pre, (self.settings.wake_wait.as_secs_f32() * RATE as f32) as usize, false);
+                self.start(Kind::Wake, pre, (self.settings.wake_wait.as_secs_f32() * RATE as f32) as usize);
                 out.push(Heard::Wake);
+                return out;
             }
-            return out;
+            if !(self.attend && !self.paused) {
+                return out;
+            }
+            self.start(Kind::Open, Vec::new(), usize::MAX);
         }
 
         let speaking = self.vad.accept(chunk);
@@ -250,8 +309,15 @@ impl Ears {
             out.push(Heard::Level(level(chunk)));
         }
         let max = (self.settings.max_request.as_secs_f32() * RATE as f32) as usize;
+        let end_silence = (self.settings.end_silence.as_secs_f32() * RATE as f32) as usize;
         let s = self.session.as_mut().expect("listening");
         s.audio.extend_from_slice(chunk);
+        // Waiting openly: keep only the last moment of silence.
+        if s.kind == Kind::Open && s.speech_from.is_none() && s.audio.len() > RATE {
+            let drop = s.audio.len() - RATE * 6 / 10;
+            s.audio.drain(..drop);
+            s.partial_at = 0;
+        }
         if speaking && s.speech_from.is_none() {
             s.speech_from = Some(s.audio.len().saturating_sub(chunk.len()));
             out.push(Heard::SpeechStarted);
@@ -262,11 +328,11 @@ impl Ears {
         // short pause after it would then end the request before it began.
         // Hold such a burst and keep waiting for the request.
         if ended
-            && !s.answer
+            && s.kind == Kind::Wake
             && s.held.is_none()
             && let Some(from) = s.speech_from
             && from <= s.pre_roll + RATE / 2
-            && s.audio.len() - from < (self.settings.end_silence.as_secs_f32() * RATE as f32) as usize + RATE * 7 / 10
+            && s.audio.len() - from < end_silence + RATE * 7 / 10
         {
             s.held = Some(from);
             s.speech_from = None;
@@ -276,22 +342,15 @@ impl Ears {
             ended = false;
         }
         let timed_out = s.speech_from.is_none() && s.audio.len() >= s.wait_limit;
-        let too_long = s.audio.len() >= max + s.pre_roll;
+        let too_long = s.speech_from.is_some_and(|from| s.audio.len() >= from + max);
         if ended || timed_out || too_long {
             let s = self.session.take().expect("listening");
             self.vad.reset();
+            let answer = s.answer();
+            let open = s.kind == Kind::Open;
             out.push(match s.speech_from.or(s.held) {
-                Some(from) => {
-                    // Drop silence before the speech (the detector notices speech
-                    // about half a second late, so keep that much). Speech that
-                    // ran straight on from the wake word keeps everything heard
-                    // since the word, as its start may be in there.
-                    let trimmed = from.saturating_sub(RATE * 6 / 10);
-                    let straight_on = !s.answer && from <= s.pre_roll + RATE / 2;
-                    let start = if straight_on { 0 } else { trimmed };
-                    Heard::Utterance { audio: s.audio[start..].to_vec(), answer: s.answer }
-                }
-                None => Heard::Nothing { answer: s.answer },
+                Some(from) => Heard::Utterance { audio: s.audio[s.start_of(from)..].to_vec(), answer, open },
+                None => Heard::Nothing { answer },
             });
         }
         out
@@ -386,7 +445,7 @@ pub(crate) mod tests {
         assert_eq!(heard[0], Heard::Wake);
         assert_eq!(heard[1], Heard::SpeechStarted);
         match &heard[2] {
-            Heard::Utterance { audio, answer } => {
+            Heard::Utterance { audio, answer, .. } => {
                 assert!(!answer);
                 assert_eq!(speech_in(audio), 40);
             }
@@ -415,6 +474,67 @@ pub(crate) mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn open_listening_hears_every_phrase() {
+        let mut e = ears();
+        e.attend = true;
+        let mut chunks: Vec<_> = std::iter::repeat_n(silence(), 200).collect();
+        for _ in 0..2 {
+            chunks.extend(std::iter::repeat_n(speech(), 20));
+            chunks.extend(std::iter::repeat_n(silence(), 10));
+        }
+        let heard = run(&mut e, &chunks);
+        let utterances: Vec<usize> = heard
+            .iter()
+            .filter_map(|h| match h {
+                Heard::Utterance { audio, answer: false, .. } => Some(speech_in(audio)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(utterances, [20, 20]);
+        assert!(!heard.contains(&Heard::Wake) && !heard.iter().any(|h| matches!(h, Heard::Nothing { .. })));
+        // Long silence before the first phrase is not kept.
+        if let Some(Heard::Utterance { audio, .. }) = heard.iter().find(|h| matches!(h, Heard::Utterance { .. })) {
+            assert!(audio.len() < 20 * CHUNK + RATE, "{}", audio.len());
+        }
+    }
+
+    #[test]
+    fn open_listening_pauses_while_hikari_speaks() {
+        let mut e = ears();
+        e.attend = true;
+        e.paused = true;
+        let speech_chunks: Vec<_> =
+            std::iter::repeat_n(speech(), 20).chain(std::iter::repeat_n(silence(), 10)).collect();
+        assert!(run(&mut e, &speech_chunks).is_empty());
+        // The wake word still interrupts.
+        let heard = run(&mut e, &[wake()]);
+        assert_eq!(heard, [Heard::Wake]);
+        e.stop();
+        e.paused = false;
+        let heard = run(&mut e, &speech_chunks);
+        assert!(heard.iter().any(|h| matches!(h, Heard::Utterance { .. })));
+    }
+
+    #[test]
+    fn partial_transcripts_while_speaking() {
+        let mut e = ears();
+        e.attend = true;
+        let mut partials = Vec::new();
+        for c in std::iter::repeat_n(speech(), 40) {
+            e.feed(&c);
+            if let Some(a) = e.partial(10 * CHUNK) {
+                partials.push(speech_in(&a));
+            }
+        }
+        // Every 10 chunks, growing.
+        assert!(partials.len() >= 3 && partials.windows(2).all(|w| w[0] < w[1]), "{partials:?}");
+        for c in std::iter::repeat_n(silence(), 10) {
+            e.feed(&c);
+        }
+        assert!(e.partial(10 * CHUNK).is_none());
     }
 
     #[test]
@@ -461,7 +581,7 @@ pub(crate) mod tests {
         let heard = run(&mut e, &chunks);
         assert_eq!(heard[0], Heard::SpeechStarted);
         match &heard[1] {
-            Heard::Utterance { audio, answer } => {
+            Heard::Utterance { audio, answer, .. } => {
                 assert!(answer);
                 // Leading silence beyond ~0.6 s is trimmed.
                 assert!(audio.len() < 20 * CHUNK + 12 * CHUNK, "{}", audio.len());

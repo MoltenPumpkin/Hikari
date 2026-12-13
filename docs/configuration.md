@@ -44,6 +44,7 @@ tts_voice = "auto"        # or a folder in ~/.local/share/hikari/voice/tts
 speech_rate = 1.0         # 0.5 to 2
 speak_replies = true      # false: show replies without speaking them
 end_silence_ms = 800      # the pause that ends a request
+listen_while_visible = true # while the HUD is shown, hear requests without "Hikari"
 max_request_s = 12        # the longest request
 answer_window_s = 6       # how long a yes/no question waits without the wake word
 unload_after_s = 300      # free the recogniser's memory after this long idle (0: keep it)

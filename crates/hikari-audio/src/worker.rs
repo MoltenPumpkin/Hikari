@@ -234,6 +234,9 @@ fn transcribe(stt: Option<&mut Lazy<Box<dyn Recognizer>>>, audio: &[f32]) -> Res
     stt.get()?.transcribe(audio)
 }
 
+/// How much new speech (in samples) between partial transcripts.
+const PARTIAL_EVERY: usize = MIC_RATE as usize / 2;
+
 fn main_loop(
     rx: Receiver<Input>,
     events: &Sender<Event>,
@@ -246,7 +249,10 @@ fn main_loop(
         let input = match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(i) => i,
             Err(RecvTimeoutError::Timeout) => {
+                // The recogniser stays loaded while listening openly.
+                let attending = ears.as_deref().is_some_and(|e| e.attend);
                 if let Some(s) = stt.as_deref_mut()
+                    && !attending
                     && s.tick(Instant::now())
                 {
                     eprintln!("hikari-voice: unloaded the speech recognition model after sitting idle");
@@ -294,10 +300,38 @@ fn main_loop(
                     e.stop();
                 }
             }
+            Input::Request(Request::Attend { on }) => {
+                if let Some(e) = ears.as_deref_mut() {
+                    e.attend = on;
+                    if !on && !e.is_listening() {
+                        e.stop();
+                    }
+                    if on
+                        && let Some(s) = stt.as_deref_mut()
+                        && let Err(err) = s.get()
+                    {
+                        warn_once(events, &mut stt_warned, err);
+                    }
+                }
+            }
             Input::Audio(chunk) => {
                 let Some(e) = ears.as_deref_mut() else { continue };
                 e.mute_wake = voice.is_some_and(|v| v.says_own_name());
-                for heard in e.feed(&chunk) {
+                e.paused = voice.is_some_and(|v| v.is_speaking());
+                let heard_all = e.feed(&chunk);
+                let finished = heard_all.iter().any(|h| matches!(h, Heard::Utterance { .. }));
+                // Show the words as they are said: transcribe what there is so
+                // far, about twice a second, if the recogniser is loaded.
+                if !finished
+                    && let Some(s) = stt.as_deref_mut()
+                    && s.is_loaded()
+                    && let Some(audio) = e.partial(PARTIAL_EVERY)
+                    && let Ok(text) = transcribe(Some(s), &audio)
+                    && !text.trim().is_empty()
+                {
+                    let _ = events.send(Event::Partial { text });
+                }
+                for heard in heard_all {
                     match heard {
                         Heard::Wake => {
                             if let Some(v) = voice.filter(|v| v.is_speaking()) {
@@ -323,7 +357,7 @@ fn main_loop(
                         Heard::Nothing { answer } => {
                             let _ = events.send(Event::NothingHeard { answer });
                         }
-                        Heard::Utterance { audio, answer } => {
+                        Heard::Utterance { audio, answer, open } => {
                             let _ = events.send(Event::Thinking);
                             let t = Instant::now();
                             match transcribe(stt.as_deref_mut(), &audio) {
@@ -333,7 +367,8 @@ fn main_loop(
                                         audio.len() as f32 / MIC_RATE as f32,
                                         t.elapsed().as_millis()
                                     );
-                                    let _ = events.send(Event::Heard { text, answer });
+                                    let overheard = open && !crate::models::begins_with_wake_word(&text);
+                                    let _ = events.send(Event::Heard { text, answer, overheard });
                                 }
                                 Ok(_) => {
                                     let _ = events.send(Event::NothingHeard { answer });

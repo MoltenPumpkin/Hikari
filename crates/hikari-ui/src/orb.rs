@@ -1,10 +1,10 @@
 //! The voice orb.
 //!
 //! From the outside in: a hairline boundary with cardinal notches and an
-//! orbiting marker; a radar sweep while thinking; a ring of 144 ticks that
-//! becomes a radial level meter while listening or speaking; three rotating
-//! arc segments; an inner dashed ring; ripples while speaking; and a glowing
-//! core that breathes when idle. Every state cross-fades into the next.
+//! orbiting marker; a radar sweep while thinking; a ring of 144 ticks; three
+//! rotating arc segments; an inner dashed ring; ripples while speaking; and a
+//! glowing core that breathes. Every state cross-fades into the next. The orb
+//! does not follow the voice level: the level bars under it do.
 
 use crate::anim::{OrbMotion, stagger};
 use crate::hud::{arc, color, glow_stroke, polar, radial_glow, ticks};
@@ -88,12 +88,11 @@ pub fn draw(frame: &mut Frame, o: &OrbFrame<'_>) {
 /// and the segment track.
 pub fn draw_base(frame: &mut Frame, o: &OrbFrame<'_>) {
     let Common { cx, r, u, glow, col, voiced, reveal: a, fade } = common(o);
-    let m = o.motion;
     let dim = o.theme.colors.text_dim;
     let top = -FRAC_PI_2;
 
     // Ambient halo.
-    radial_glow(frame, cx, r * 1.18, col.core, (0.13 + 0.18 * m.level * voiced) * fade);
+    radial_glow(frame, cx, r * 1.18, col.core, (0.13 + 0.05 * voiced) * fade);
 
     // Outer boundary, drawn in clockwise from the top as the HUD opens.
     glow_stroke(frame, &arc(cx, r, top, TAU * stagger(a, 0.0, 0.55)), dim, 1.0 * u, 0.55 * fade, glow * 0.4);
@@ -112,24 +111,20 @@ pub fn draw_base(frame: &mut Frame, o: &OrbFrame<'_>) {
     });
     glow_stroke(frame, &notches, col.ring, 2.0 * u, 0.85 * fade, glow);
 
-    // The tick ring: a scale at rest, a radial level meter while voiced.
+    // The tick ring: a scale, brighter while listening or speaking.
     let n = 144;
     let shown = ((n as f32) * stagger(a, 0.1, 0.65)).round() as usize;
     let (r0, r1) = (r * 0.80, r * 0.855);
-    let t = o.time;
-    let amp = m.level * voiced * 2.4;
-    let level_ticks = ticks(cx, r0, r1, n, top, |i| {
+    let scale = ticks(cx, r0, r1, n, top, |i| {
         if i >= shown {
-            return 0.0;
+            0.0
+        } else if i % 12 == 0 {
+            1.0
+        } else {
+            0.42
         }
-        let base = if i % 12 == 0 { 1.0 } else { 0.42 };
-        if amp < 1e-3 {
-            return base;
-        }
-        let wave = 0.5 + 0.5 * ((i as f32 * 0.61 + t * 6.3).sin() * (i as f32 * 0.17 - t * 2.9).cos());
-        base + amp * wave
     });
-    glow_stroke(frame, &level_ticks, col.ring, 1.2 * u, (0.55 + 0.35 * voiced) * fade, glow * 0.6);
+    glow_stroke(frame, &scale, col.ring, 1.2 * u, (0.55 + 0.35 * voiced) * fade, glow * 0.6);
 
     // The faint track the segments run on.
     frame.stroke(
@@ -201,16 +196,16 @@ pub fn draw_motion(frame: &mut Frame, o: &OrbFrame<'_>) {
         for i in 0..3 {
             let k = (m.ripple + i as f32 / 3.0).fract();
             let rr = r * (0.34 + 0.5 * k);
-            let alpha = (1.0 - k).powi(2) * m.speak * (0.35 + 0.65 * m.level);
+            let alpha = (1.0 - k).powi(2) * m.speak * 0.6;
             glow_stroke(frame, &Path::circle(cx, rr), col.core, 1.4 * u, alpha * fade, glow);
         }
     }
 
     // The core.
     let core_in = stagger(a, 0.3, 1.0);
-    let core_r = r * (0.25 + 0.012 * breathe + 0.075 * m.level * voiced + 0.02 * m.think);
-    radial_glow(frame, cx, core_r * 2.2, col.core, (0.55 + 0.2 * breathe + 0.4 * m.level * voiced) * core_in);
+    let core_r = r * (0.25 + 0.012 * breathe + 0.02 * m.think);
+    radial_glow(frame, cx, core_r * 2.2, col.core, (0.55 + 0.2 * breathe + 0.1 * voiced) * core_in);
     glow_stroke(frame, &Path::circle(cx, core_r), col.core, 1.6 * u, 0.9 * core_in, glow);
     let hot = col.core.mix(Rgba::rgb(255, 255, 255), 0.55);
-    radial_glow(frame, cx, core_r * 0.55, hot, (0.8 + 0.4 * m.level * voiced) * core_in);
+    radial_glow(frame, cx, core_r * 0.55, hot, (0.8 + 0.1 * voiced) * core_in);
 }
