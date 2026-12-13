@@ -233,6 +233,11 @@ impl Commands {
         Some((player, details))
     }
 
+    /// Whether any media player is playing.
+    pub async fn any_playing(&self) -> bool {
+        !media::playing(&self.buses).await.is_empty()
+    }
+
     /// Pause every playing player; returns their bus names, to resume later.
     pub async fn pause_players(&self) -> Vec<String> {
         let mut paused = Vec::new();

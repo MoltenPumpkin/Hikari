@@ -1,5 +1,5 @@
 //! The sound server, through `pactl`: which streams are playing, whether the
-//! output is headphones, and turning streams down and back up. Works with PulseAudio and with PipeWire's PulseAudio server.
+//! and turning streams down and back up. Works with PulseAudio and with PipeWire's PulseAudio server.
 //!
 //! The parsing is kept apart from running `pactl`, so it is tested with
 //! captured output.
@@ -90,54 +90,6 @@ pub async fn set_volume(index: u32, volume: &[u32]) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // Outputs
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Sink {
-    pub name: String,
-    pub description: String,
-    pub headphones: bool,
-}
-
-/// Whether a sink plays into headphones: its active port is a headphone
-/// port, or it is a Bluetooth headset or headphones.
-fn is_headphones(s: &Value) -> bool {
-    let props = &s["properties"];
-    let form = props["device.form_factor"].as_str().unwrap_or("");
-    if matches!(form, "headphone" | "headset" | "hands-free") {
-        return true;
-    }
-    let active = s["active_port"].as_str().unwrap_or("");
-    let port_says = s["ports"].as_array().is_some_and(|ports| {
-        ports.iter().any(|p| {
-            p["name"].as_str() == Some(active)
-                && (p["type"]
-                    .as_str()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("headphones") || t.eq_ignore_ascii_case("headset"))
-                    || p["name"].as_str().is_some_and(|n| n.contains("headphone")))
-        })
-    });
-    port_says || active.contains("headphone")
-}
-
-pub fn parse_sinks(v: &Value) -> Vec<Sink> {
-    v.as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|s| {
-                    Some(Sink {
-                        name: s["name"].as_str()?.to_string(),
-                        description: s["description"].as_str().unwrap_or("").to_string(),
-                        headphones: is_headphones(s),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub async fn sinks() -> Result<Vec<Sink>, String> {
-    Ok(parse_sinks(&pactl_json(&["list", "sinks"]).await?))
-}
-
 pub async fn default_sink() -> Result<String, String> {
     Ok(pactl(&["get-default-sink"]).await?.trim().to_string())
 }
@@ -207,21 +159,6 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[0], Stream { index: 7, app: "Spotify".into(), corked: false, volume: vec![65536, 52429] });
         assert!(s[1].corked);
-    }
-
-    #[test]
-    fn headphones_are_recognised() {
-        let v = json!([
-            { "name": "alsa_output.pci.analog-stereo", "description": "Speakers", "active_port": "analog-output-speaker",
-              "ports": [ { "name": "analog-output-speaker", "type": "Speaker" }, { "name": "analog-output-headphones", "type": "Headphones" } ],
-              "properties": {} },
-            { "name": "alsa_output.usb", "description": "USB", "active_port": "analog-output-headphones",
-              "ports": [ { "name": "analog-output-headphones", "type": "Headphones" } ], "properties": {} },
-            { "name": "bluez_output.AA", "description": "Buds", "active_port": null, "ports": [],
-              "properties": { "device.form_factor": "headphone" } }
-        ]);
-        let s = parse_sinks(&v);
-        assert_eq!(s.iter().map(|s| s.headphones).collect::<Vec<_>>(), [false, true, true]);
     }
 
     #[test]

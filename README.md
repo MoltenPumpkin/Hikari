@@ -229,10 +229,9 @@ and "what's playing" work with any player without signing in. See
 
 Hikari knows when music is playing, from media players and, while the HUD is
 shown, from the speakers themselves, and keeps it from being taken for you:
-on the speakers, every request needs "Hikari" first, anything heard without it
-is ignored, the wake word gets stricter, and the music drops to 10% from the
-moment you say "Hikari" until it has answered. On headphones none of that is
-needed. The HUD shows what's playing, with a scope of the music held back at a
+while anything plays, every request needs "Hikari" first, anything heard
+without it is ignored, the wake word gets stricter, and the music drops to 10%
+from the moment you say "Hikari" until it has answered. The HUD shows what's playing, with a scope of the music held back at a
 gate that "Hikari" opens. See [docs/music.md](docs/music.md).
 
 ## What Hikari detects

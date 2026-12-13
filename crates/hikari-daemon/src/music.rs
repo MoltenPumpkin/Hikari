@@ -1,10 +1,11 @@
-//! Music on the speakers, kept out of what Hikari hears.
+//! Music, kept out of what Hikari hears.
 //!
 //! - Knowing when music plays: media players say so over MPRIS, and while the
 //!   HUD is shown the speech worker also listens to the speakers' output, which
 //!   catches anything else.
-//! - While music plays on the speakers (not headphones) and there is no echo
-//!   cancellation, open listening stops and requests need "Hikari" again.
+//! - While any music plays, open listening stops and requests need "Hikari"
+//!   again. Where the sound goes isn't trusted: a headphone socket can as
+//!   easily have speakers in it.
 //! - The wake word gets stricter while music plays.
 //! - When Hikari listens or answers, the music is turned down and then back up.
 //! - The now-playing panel and its levels go to the shell.
@@ -70,12 +71,8 @@ impl Loudness {
 }
 
 /// How to guard against music, given what is known.
-pub fn guard(music: bool, headphones: bool) -> MusicGuard {
-    match (music, headphones) {
-        (false, _) => MusicGuard::Off,
-        (true, true) => MusicGuard::Headphones,
-        (true, false) => MusicGuard::WakeWordOnly,
-    }
+pub fn guard(music: bool) -> MusicGuard {
+    if music { MusicGuard::WakeWordOnly } else { MusicGuard::Off }
 }
 
 /// What was turned down, to put back.
@@ -105,7 +102,6 @@ pub struct MusicState {
     /// A player says it is playing.
     pub players_playing: bool,
     pub speakers: Loudness,
-    pub headphones: bool,
     pub guard: MusicGuard,
     pub ducked: Option<Ducked>,
     pub duck_since: Option<Instant>,
@@ -116,8 +112,6 @@ pub struct MusicState {
     pub wake_sent: Option<f32>,
     /// The playback request last sent to the worker: (on, bands).
     pub playback_sent: Option<(bool, bool)>,
-    /// The output Hikari last checked for headphones, and when.
-    pub checked_output: Option<Instant>,
 }
 
 impl MusicState {
@@ -146,21 +140,12 @@ impl Daemon {
             return;
         }
         let snapshot = self.talk.commands.media_snapshot().await;
-        let check_output = {
-            let inner = self.lock();
-            inner.music.checked_output.is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
-        };
-        let headphones = if check_output { Some(output_is_headphones().await) } else { None };
+        // Any player playing counts, not only the one shown.
+        let any_playing = self.talk.commands.any_playing().await;
         {
             let mut inner = self.lock();
             let m = &mut inner.music;
-            if let Some(h) = headphones {
-                m.checked_output = Some(Instant::now());
-                if let Some(h) = h {
-                    m.headphones = h;
-                }
-            }
-            m.players_playing = snapshot.as_ref().is_some_and(|(p, _)| p.status == "Playing");
+            m.players_playing = any_playing || snapshot.as_ref().is_some_and(|(p, _)| p.status == "Playing");
             let ducked = m.ducked.is_some();
             let guard = m.guard;
             let media = snapshot.and_then(|(p, d)| {
@@ -218,7 +203,7 @@ impl Daemon {
             let (normal, strict) = (inner.config.voice.wake_sensitivity, inner.config.voice.music_wake_sensitivity);
             let m = &mut inner.music;
             let music = m.music(now);
-            let new = guard(music, m.headphones);
+            let new = guard(music);
             let changed = new != m.guard;
             m.guard = new;
             let want_wake = if new == MusicGuard::WakeWordOnly { strict } else { normal };
@@ -397,17 +382,9 @@ async fn duck_streams(share: f32) -> Option<Ducked> {
     (!done.is_empty()).then_some(Ducked::Volumes(done))
 }
 
-/// Whether the output in use is headphones; `None` when it can't be told.
-async fn output_is_headphones() -> Option<bool> {
-    let name = sound_server::default_sink().await.ok()?;
-    let sinks = sound_server::sinks().await.ok()?;
-    sinks.iter().find(|s| s.name == name).map(|s| s.headphones)
-}
-
 pub fn describe(g: MusicGuard) -> &'static str {
     match g {
         MusicGuard::Off => "nothing playing on the speakers",
-        MusicGuard::Headphones => "playing on headphones",
         MusicGuard::WakeWordOnly => "playing on the speakers; say \"Hikari\" first",
     }
 }
@@ -456,9 +433,8 @@ mod tests {
 
     #[test]
     fn guards() {
-        assert_eq!(guard(false, false), MusicGuard::Off);
-        assert_eq!(guard(true, true), MusicGuard::Headphones);
-        assert_eq!(guard(true, false), MusicGuard::WakeWordOnly);
+        assert_eq!(guard(false), MusicGuard::Off);
+        assert_eq!(guard(true), MusicGuard::WakeWordOnly);
     }
 
     #[test]

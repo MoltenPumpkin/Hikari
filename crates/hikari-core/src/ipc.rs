@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -404,8 +404,6 @@ pub enum MusicGuard {
     /// Nothing is playing through the speakers.
     #[default]
     Off,
-    /// Playing on headphones: nothing reaches the microphone.
-    Headphones,
     /// Playing on the speakers: only requests that start with "Hikari" count.
     WakeWordOnly,
 }

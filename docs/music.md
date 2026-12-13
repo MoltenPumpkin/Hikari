@@ -1,6 +1,6 @@
 # Music and Hikari
 
-Music playing on your speakers is the hardest thing for a voice assistant to
+Music playing is the hardest thing for a voice assistant to
 hear past: it is loud, it is right next to the microphone, and songs are full
 of words. Here is how Hikari keeps it from being taken for you.
 
@@ -16,11 +16,10 @@ Hikari knows music is playing in two ways:
   to count, so a notification doesn't, and music keeps counting for 4 s
   through the gap between songs.
 
-It also checks where the sound goes: **headphones** (a headphone jack, or a
-Bluetooth headset or headphones) can't be heard by the microphone, so none of
-the below happens for them.
+## While music plays
 
-## While music plays on the speakers
+This applies wherever the music plays, headphones included: a headphone
+socket can as easily have speakers plugged into it, so Hikari doesn't guess.
 
 | What | Why |
 |---|---|
@@ -54,8 +53,6 @@ scope shows what happens to the music on its way to Hikari:
 - Say "Hikari" and the gate slides **open**: the music shrinks as it is turned
   down, and your voice comes through on the right. **LISTENING · MUSIC TURNED
   DOWN**.
-- On headphones the music fades out before it reaches anything:
-  **HEADPHONES · NOT HEARD**.
 
-`hikari-shell --preview --music wake-word` (or `listening`, `headphones`)
+`hikari-shell --preview --music wake-word` (or `listening`)
 shows the panel with a made-up song.

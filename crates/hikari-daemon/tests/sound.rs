@@ -176,6 +176,11 @@ async fn music_on_a_real_sound_server() {
     assert!(lowest < 0.15, "not turned down enough (lowest {lowest})");
     assert!(last.is_some_and(|v| v > 0.95), "never turned back up ({last:?}); log:\n{}", read_log());
 
+    // With the music on, listening without the wake word stopped.
+    let attend: Vec<String> =
+        read_log().lines().filter(|l| l.contains(r#""type":"attend""#)).map(String::from).collect();
+    assert!(attend.last().is_some_and(|l| l.contains(r#""on":false"#)), "{attend:?}");
+
     // Only the request that started with "Hikari" was answered: "pause the
     // music", heard without it, was taken for the music.
     let speaks: Vec<String> =

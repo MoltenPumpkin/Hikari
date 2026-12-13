@@ -48,8 +48,8 @@ struct Args {
     #[arg(long, requires = "preview", value_parser = ["identify", "toast"])]
     overlay: Option<String>,
     /// Preview: a sample song in the now-playing panel, on the speakers
-    /// (wake-word), with Hikari listening (listening), or on headphones.
-    #[arg(long, requires = "preview", value_parser = ["wake-word", "listening", "headphones", "off"])]
+    /// (wake-word), or with Hikari listening (listening).
+    #[arg(long, requires = "preview", value_parser = ["wake-word", "listening", "off"])]
     music: Option<String>,
     /// Preview: save a PNG of the window, then exit.
     #[arg(long, requires = "preview", value_name = "FILE")]
@@ -170,7 +170,6 @@ fn main() -> anyhow::Result<()> {
                 media: args.music.as_deref().map(|g| {
                     let mut m = hikari_core::demo::sample_media(match g {
                         "wake-word" | "listening" => MusicGuard::WakeWordOnly,
-                        "headphones" => MusicGuard::Headphones,
                         _ => MusicGuard::Off,
                     });
                     m.ducked = g == "listening";

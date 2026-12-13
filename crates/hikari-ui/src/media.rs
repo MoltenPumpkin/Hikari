@@ -5,8 +5,7 @@
 //! wave built from its live spectrum and runs into a gate. While the gate is
 //! shut, nothing gets through: with music on the speakers only "Hikari"
 //! counts. Say it and the gate opens, the music sinks as it is turned down,
-//! and your voice comes through to Hikari. On headphones the microphone
-//! never hears the music, so there is no gate.
+//! and your voice comes through to Hikari.
 
 use crate::anim::ease_out_cubic;
 use crate::hud::{self, Anchor, Label, color, glow_stroke};
@@ -315,7 +314,6 @@ fn draw_scope(f: &mut Frame, s: &MediaState, m: &Media, p: &Place<'_>, top: f32,
     let (chip, tone) = match m.guard {
         MusicGuard::WakeWordOnly if open > 0.5 => ("LISTENING · MUSIC TURNED DOWN".to_string(), c.secondary),
         MusicGuard::WakeWordOnly => ("SAY “HIKARI” FIRST · MUSIC IGNORED".to_string(), c.warning),
-        MusicGuard::Headphones => ("HEADPHONES · NOT HEARD".to_string(), c.secondary),
         MusicGuard::Off => ((if m.playing { "QUIET" } else { "PAUSED" }).to_string(), c.text_dim),
     };
     let chip_y = cy + half + 14.0 * u;
