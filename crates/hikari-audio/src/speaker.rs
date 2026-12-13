@@ -93,7 +93,7 @@ impl Voice {
     /// True while saying something that contains `word` (lower case), so that
     /// hearing it may only be the speaker's echo.
     pub fn says(&self, word: &str) -> bool {
-        self.is_speaking() && self.saying.lock().unwrap_or_else(|e| e.into_inner()).contains(word)
+        self.is_speaking() && self.saying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(word)
     }
 }
 
@@ -214,7 +214,7 @@ fn play_loop(
         match msg {
             Out::Start { id, generation: g, text } => {
                 interrupted = !current(g);
-                *saying.lock().unwrap_or_else(|e| e.into_inner()) = text;
+                *saying.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = text;
                 speaking.store(true, Ordering::SeqCst);
                 let _ = events.send(Event::Speaking { id });
             }
@@ -250,7 +250,7 @@ fn play_loop(
                 }
                 stream = None;
                 speaking.store(false, Ordering::SeqCst);
-                saying.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                saying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
                 let _ = events.send(Event::Spoke { id, interrupted: cut });
                 interrupted = false;
             }

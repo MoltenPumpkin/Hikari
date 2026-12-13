@@ -248,20 +248,7 @@ pub struct Dashboards {
 impl Dashboards {
     /// Built-ins, then `dir/*.toml`.
     pub fn load(dir: &Path) -> Self {
-        let mut user = Vec::new();
-        let mut warnings = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            let mut files: Vec<_> =
-                entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "toml")).collect();
-            files.sort();
-            for path in files {
-                let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => user.push((id, text)),
-                    Err(e) => warnings.push(format!("{}: {e}", path.display())),
-                }
-            }
-        }
+        let (user, warnings) = crate::paths::Paths::toml_files(dir);
         let mut all = Self::from_sources(&user);
         all.warnings.splice(0..0, warnings);
         all

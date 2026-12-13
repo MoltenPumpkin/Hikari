@@ -25,7 +25,7 @@ pub fn tokens(text: &str) -> Vec<String> {
             '^' => s.push_str(" to the power of "),
             '=' => s.push(' '),
             // A minus sign in front of a number, unless it joins two numbers.
-            '-' if digit(next) && !digit(prev) && prev.is_none_or(|p| p.is_whitespace()) => s.push_str(" minus "),
+            '-' if digit(next) && !digit(prev) && prev.is_none_or(char::is_whitespace) => s.push_str(" minus "),
             '-' if digit(prev) && digit(next) => s.push_str(" minus "),
             // "1,000" is a thousand; "5, then" is a pause.
             ',' if digit(prev) && digit(next) => {}
@@ -49,7 +49,7 @@ pub fn tokens_with_breaks(text: &str) -> Vec<String> {
     let mut chunks = Vec::new();
     let mut cur = String::new();
     for (i, &c) in chars.iter().enumerate() {
-        let digit = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|c| c.is_ascii_digit());
+        let digit = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(char::is_ascii_digit);
         let between_digits = digit(i.checked_sub(1)) && digit(Some(i + 1));
         let abbreviation = c == '.'
             && i >= 1
@@ -116,7 +116,7 @@ fn expand(word: &str, out: &mut Vec<String>) {
         _ => &[],
     };
     if !fixed.is_empty() {
-        out.extend(fixed.iter().map(|s| s.to_string()));
+        out.extend(fixed.iter().map(std::string::ToString::to_string));
         return;
     }
     let base = word.strip_suffix("'s").unwrap_or(word);

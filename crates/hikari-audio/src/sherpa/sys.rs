@@ -1614,7 +1614,7 @@ impl SherpaOnnx {
         (self.SherpaOnnxGetVersionStr.as_ref().expect("Expected function, got error."))()
     }
     pub unsafe fn SherpaOnnxDestroyOnlineStream(&self, stream: *const SherpaOnnxOnlineStream) {
-        (self.SherpaOnnxDestroyOnlineStream.as_ref().expect("Expected function, got error."))(stream)
+        (self.SherpaOnnxDestroyOnlineStream.as_ref().expect("Expected function, got error."))(stream);
     }
     pub unsafe fn SherpaOnnxOnlineStreamAcceptWaveform(
         &self,
@@ -1628,10 +1628,10 @@ impl SherpaOnnx {
             sample_rate,
             samples,
             n,
-        )
+        );
     }
     pub unsafe fn SherpaOnnxOnlineStreamInputFinished(&self, stream: *const SherpaOnnxOnlineStream) {
-        (self.SherpaOnnxOnlineStreamInputFinished.as_ref().expect("Expected function, got error."))(stream)
+        (self.SherpaOnnxOnlineStreamInputFinished.as_ref().expect("Expected function, got error."))(stream);
     }
     pub unsafe fn SherpaOnnxCreateOfflineRecognizer(
         &self,
@@ -1640,7 +1640,7 @@ impl SherpaOnnx {
         (self.SherpaOnnxCreateOfflineRecognizer.as_ref().expect("Expected function, got error."))(config)
     }
     pub unsafe fn SherpaOnnxDestroyOfflineRecognizer(&self, recognizer: *const SherpaOnnxOfflineRecognizer) {
-        (self.SherpaOnnxDestroyOfflineRecognizer.as_ref().expect("Expected function, got error."))(recognizer)
+        (self.SherpaOnnxDestroyOfflineRecognizer.as_ref().expect("Expected function, got error."))(recognizer);
     }
     pub unsafe fn SherpaOnnxCreateOfflineStream(
         &self,
@@ -1649,7 +1649,7 @@ impl SherpaOnnx {
         (self.SherpaOnnxCreateOfflineStream.as_ref().expect("Expected function, got error."))(recognizer)
     }
     pub unsafe fn SherpaOnnxDestroyOfflineStream(&self, stream: *const SherpaOnnxOfflineStream) {
-        (self.SherpaOnnxDestroyOfflineStream.as_ref().expect("Expected function, got error."))(stream)
+        (self.SherpaOnnxDestroyOfflineStream.as_ref().expect("Expected function, got error."))(stream);
     }
     pub unsafe fn SherpaOnnxAcceptWaveformOffline(
         &self,
@@ -1663,14 +1663,14 @@ impl SherpaOnnx {
             sample_rate,
             samples,
             n,
-        )
+        );
     }
     pub unsafe fn SherpaOnnxDecodeOfflineStream(
         &self,
         recognizer: *const SherpaOnnxOfflineRecognizer,
         stream: *const SherpaOnnxOfflineStream,
     ) {
-        (self.SherpaOnnxDecodeOfflineStream.as_ref().expect("Expected function, got error."))(recognizer, stream)
+        (self.SherpaOnnxDecodeOfflineStream.as_ref().expect("Expected function, got error."))(recognizer, stream);
     }
     pub unsafe fn SherpaOnnxGetOfflineStreamResult(
         &self,
@@ -1679,7 +1679,7 @@ impl SherpaOnnx {
         (self.SherpaOnnxGetOfflineStreamResult.as_ref().expect("Expected function, got error."))(stream)
     }
     pub unsafe fn SherpaOnnxDestroyOfflineRecognizerResult(&self, r: *const SherpaOnnxOfflineRecognizerResult) {
-        (self.SherpaOnnxDestroyOfflineRecognizerResult.as_ref().expect("Expected function, got error."))(r)
+        (self.SherpaOnnxDestroyOfflineRecognizerResult.as_ref().expect("Expected function, got error."))(r);
     }
     pub unsafe fn SherpaOnnxCreateKeywordSpotter(
         &self,
@@ -1688,7 +1688,7 @@ impl SherpaOnnx {
         (self.SherpaOnnxCreateKeywordSpotter.as_ref().expect("Expected function, got error."))(config)
     }
     pub unsafe fn SherpaOnnxDestroyKeywordSpotter(&self, spotter: *const SherpaOnnxKeywordSpotter) {
-        (self.SherpaOnnxDestroyKeywordSpotter.as_ref().expect("Expected function, got error."))(spotter)
+        (self.SherpaOnnxDestroyKeywordSpotter.as_ref().expect("Expected function, got error."))(spotter);
     }
     pub unsafe fn SherpaOnnxCreateKeywordStream(
         &self,
@@ -1708,14 +1708,14 @@ impl SherpaOnnx {
         spotter: *const SherpaOnnxKeywordSpotter,
         stream: *const SherpaOnnxOnlineStream,
     ) {
-        (self.SherpaOnnxDecodeKeywordStream.as_ref().expect("Expected function, got error."))(spotter, stream)
+        (self.SherpaOnnxDecodeKeywordStream.as_ref().expect("Expected function, got error."))(spotter, stream);
     }
     pub unsafe fn SherpaOnnxResetKeywordStream(
         &self,
         spotter: *const SherpaOnnxKeywordSpotter,
         stream: *const SherpaOnnxOnlineStream,
     ) {
-        (self.SherpaOnnxResetKeywordStream.as_ref().expect("Expected function, got error."))(spotter, stream)
+        (self.SherpaOnnxResetKeywordStream.as_ref().expect("Expected function, got error."))(spotter, stream);
     }
     pub unsafe fn SherpaOnnxGetKeywordResult(
         &self,
@@ -1725,7 +1725,7 @@ impl SherpaOnnx {
         (self.SherpaOnnxGetKeywordResult.as_ref().expect("Expected function, got error."))(spotter, stream)
     }
     pub unsafe fn SherpaOnnxDestroyKeywordResult(&self, r: *const SherpaOnnxKeywordResult) {
-        (self.SherpaOnnxDestroyKeywordResult.as_ref().expect("Expected function, got error."))(r)
+        (self.SherpaOnnxDestroyKeywordResult.as_ref().expect("Expected function, got error."))(r);
     }
     pub unsafe fn SherpaOnnxCreateVoiceActivityDetector(
         &self,
@@ -1738,7 +1738,7 @@ impl SherpaOnnx {
         )
     }
     pub unsafe fn SherpaOnnxDestroyVoiceActivityDetector(&self, p: *const SherpaOnnxVoiceActivityDetector) {
-        (self.SherpaOnnxDestroyVoiceActivityDetector.as_ref().expect("Expected function, got error."))(p)
+        (self.SherpaOnnxDestroyVoiceActivityDetector.as_ref().expect("Expected function, got error."))(p);
     }
     pub unsafe fn SherpaOnnxVoiceActivityDetectorAcceptWaveform(
         &self,
@@ -1748,7 +1748,7 @@ impl SherpaOnnx {
     ) {
         (self.SherpaOnnxVoiceActivityDetectorAcceptWaveform.as_ref().expect("Expected function, got error."))(
             p, samples, n,
-        )
+        );
     }
     pub unsafe fn SherpaOnnxVoiceActivityDetectorEmpty(&self, p: *const SherpaOnnxVoiceActivityDetector) -> i32 {
         (self.SherpaOnnxVoiceActivityDetectorEmpty.as_ref().expect("Expected function, got error."))(p)
@@ -1757,10 +1757,10 @@ impl SherpaOnnx {
         (self.SherpaOnnxVoiceActivityDetectorDetected.as_ref().expect("Expected function, got error."))(p)
     }
     pub unsafe fn SherpaOnnxVoiceActivityDetectorPop(&self, p: *const SherpaOnnxVoiceActivityDetector) {
-        (self.SherpaOnnxVoiceActivityDetectorPop.as_ref().expect("Expected function, got error."))(p)
+        (self.SherpaOnnxVoiceActivityDetectorPop.as_ref().expect("Expected function, got error."))(p);
     }
     pub unsafe fn SherpaOnnxVoiceActivityDetectorClear(&self, p: *const SherpaOnnxVoiceActivityDetector) {
-        (self.SherpaOnnxVoiceActivityDetectorClear.as_ref().expect("Expected function, got error."))(p)
+        (self.SherpaOnnxVoiceActivityDetectorClear.as_ref().expect("Expected function, got error."))(p);
     }
     pub unsafe fn SherpaOnnxVoiceActivityDetectorFront(
         &self,
@@ -1769,13 +1769,13 @@ impl SherpaOnnx {
         (self.SherpaOnnxVoiceActivityDetectorFront.as_ref().expect("Expected function, got error."))(p)
     }
     pub unsafe fn SherpaOnnxDestroySpeechSegment(&self, p: *const SherpaOnnxSpeechSegment) {
-        (self.SherpaOnnxDestroySpeechSegment.as_ref().expect("Expected function, got error."))(p)
+        (self.SherpaOnnxDestroySpeechSegment.as_ref().expect("Expected function, got error."))(p);
     }
     pub unsafe fn SherpaOnnxVoiceActivityDetectorReset(&self, p: *const SherpaOnnxVoiceActivityDetector) {
-        (self.SherpaOnnxVoiceActivityDetectorReset.as_ref().expect("Expected function, got error."))(p)
+        (self.SherpaOnnxVoiceActivityDetectorReset.as_ref().expect("Expected function, got error."))(p);
     }
     pub unsafe fn SherpaOnnxVoiceActivityDetectorFlush(&self, p: *const SherpaOnnxVoiceActivityDetector) {
-        (self.SherpaOnnxVoiceActivityDetectorFlush.as_ref().expect("Expected function, got error."))(p)
+        (self.SherpaOnnxVoiceActivityDetectorFlush.as_ref().expect("Expected function, got error."))(p);
     }
     pub unsafe fn SherpaOnnxCreateOfflineTts(
         &self,
@@ -1784,7 +1784,7 @@ impl SherpaOnnx {
         (self.SherpaOnnxCreateOfflineTts.as_ref().expect("Expected function, got error."))(config)
     }
     pub unsafe fn SherpaOnnxDestroyOfflineTts(&self, tts: *const SherpaOnnxOfflineTts) {
-        (self.SherpaOnnxDestroyOfflineTts.as_ref().expect("Expected function, got error."))(tts)
+        (self.SherpaOnnxDestroyOfflineTts.as_ref().expect("Expected function, got error."))(tts);
     }
     pub unsafe fn SherpaOnnxOfflineTtsSampleRate(&self, tts: *const SherpaOnnxOfflineTts) -> i32 {
         (self.SherpaOnnxOfflineTtsSampleRate.as_ref().expect("Expected function, got error."))(tts)
@@ -1802,6 +1802,6 @@ impl SherpaOnnx {
         )
     }
     pub unsafe fn SherpaOnnxDestroyOfflineTtsGeneratedAudio(&self, p: *const SherpaOnnxGeneratedAudio) {
-        (self.SherpaOnnxDestroyOfflineTtsGeneratedAudio.as_ref().expect("Expected function, got error."))(p)
+        (self.SherpaOnnxDestroyOfflineTtsGeneratedAudio.as_ref().expect("Expected function, got error."))(p);
     }
 }

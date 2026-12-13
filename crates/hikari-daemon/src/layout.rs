@@ -246,7 +246,7 @@ impl Changes {
             for gone in before.surfaces.iter().filter(|x| x.screen.id == s.id) {
                 match inner.setup.surfaces.iter().find(|x| x.dashboard.id == gone.dashboard.id) {
                     Some(now) => {
-                        moved.push(format!("the {} to {}", gone.dashboard.name, called(screens, names, &now.screen)))
+                        moved.push(format!("the {} to {}", gone.dashboard.name, called(screens, names, &now.screen)));
                     }
                     None => hidden.push(format!("the {}", gone.dashboard.name)),
                 }
@@ -498,7 +498,7 @@ impl Daemon {
                 let name = editable_profile(&inner, &mut config, &screens);
                 let p = config.profile_mut(&name).expect("just found or made");
                 let mut removed = 0;
-                for (key, ids) in p.dashboards.iter_mut() {
+                for (key, ids) in &mut p.dashboards {
                     let here =
                         s.as_ref().is_none_or(|s| plan::resolve(&screens, &names, key).is_some_and(|x| x.id == s.id));
                     if here {

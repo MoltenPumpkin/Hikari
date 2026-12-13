@@ -117,8 +117,8 @@ pub async fn run(opts: Options, profile: Option<SystemProfile>) -> anyhow::Resul
     let mut stop = daemon.shutdown.subscribe();
     tokio::select! {
         _ = stop.changed() => tracing::info!("stopping on request"),
-        _ = signal(tokio::signal::unix::SignalKind::terminate()) => tracing::info!("stopping (SIGTERM)"),
-        _ = signal(tokio::signal::unix::SignalKind::interrupt()) => tracing::info!("stopping (SIGINT)"),
+        () = signal(tokio::signal::unix::SignalKind::terminate()) => tracing::info!("stopping (SIGTERM)"),
+        () = signal(tokio::signal::unix::SignalKind::interrupt()) => tracing::info!("stopping (SIGINT)"),
     }
     let _ = daemon.shutdown.send(true);
     if let Some(s) = supervisor {
@@ -177,7 +177,7 @@ async fn hotplug(daemon: Arc<Daemon>, host: Host) {
         loop {
             tokio::select! {
                 Some(s) = rx.recv() => if !sections.contains(&s) { sections.push(s) },
-                _ = &mut settle => break,
+                () = &mut settle => break,
             }
         }
         tracing::info!("devices changed: {}", sections.iter().map(|s| s.name()).collect::<Vec<_>>().join(", "));
@@ -217,8 +217,6 @@ fn fingerprint(paths: &Paths) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
         .collect()
 }
 
-/// Reload when hikari.toml, monitors.toml, a theme, a dashboard or a command file changes. Polling two small
-/// directories every second costs nothing measurable and needs no inotify.
 /// Check the media players once a second.
 async fn watch_music(daemon: Arc<Daemon>) {
     let mut stop = daemon.shutdown.subscribe();
@@ -235,6 +233,9 @@ async fn watch_music(daemon: Arc<Daemon>) {
     }
 }
 
+/// Reload when hikari.toml, monitors.toml, a theme, a dashboard or a command
+/// file changes. Polling a few small directories every second costs nothing
+/// measurable and needs no inotify.
 async fn watch_files(daemon: Arc<Daemon>) {
     let mut last = fingerprint(&daemon.paths);
     let mut tick = tokio::time::interval(Duration::from_secs(1));

@@ -114,7 +114,7 @@ async fn finds_and_plays_refreshing_an_expired_token() {
                     { "id": "pc1", "name": "framework-desk", "type": "Computer", "is_active": false, "is_restricted": false }
                 ]}),
             ),
-            ("PUT", "/v1/me/player") | ("PUT", "/v1/me/player/play") => (204, Value::Null),
+            ("PUT", "/v1/me/player" | "/v1/me/player/play") => (204, Value::Null),
             other => panic!("unexpected {other:?}"),
         }
     });

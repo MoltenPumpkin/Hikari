@@ -17,7 +17,7 @@ pub const KEEP_FILES: usize = 7;
 pub fn init(name: &str, dir: &Path, level: &str) -> Option<WorkerGuard> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
     let to_stderr = std::io::stderr().is_terminal();
-    let file = std::fs::create_dir_all(dir).ok().and_then(|_| {
+    let file = std::fs::create_dir_all(dir).ok().and_then(|()| {
         RollingFileAppender::builder()
             .rotation(Rotation::DAILY)
             .filename_prefix(name)
@@ -26,21 +26,18 @@ pub fn init(name: &str, dir: &Path, level: &str) -> Option<WorkerGuard> {
             .build(dir)
             .ok()
     });
-    match file {
-        Some(file) => {
-            let (writer, guard) = tracing_appender::non_blocking(file);
-            let builder = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false);
-            if to_stderr {
-                builder.with_writer(writer.and(std::io::stderr)).init();
-            } else {
-                builder.with_writer(writer).init();
-            }
-            Some(guard)
+    if let Some(file) = file {
+        let (writer, guard) = tracing_appender::non_blocking(file);
+        let builder = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false);
+        if to_stderr {
+            builder.with_writer(writer.and(std::io::stderr)).init();
+        } else {
+            builder.with_writer(writer).init();
         }
-        None => {
-            tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
-            tracing::warn!("could not open a log file in {}; logging to stderr only", dir.display());
-            None
-        }
+        Some(guard)
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+        tracing::warn!("could not open a log file in {}; logging to stderr only", dir.display());
+        None
     }
 }

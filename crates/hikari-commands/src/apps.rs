@@ -246,7 +246,7 @@ fn terminal() -> Option<Vec<String>> {
     ];
     known.iter().find(|(t, _)| which(t).is_some()).map(|(t, a)| {
         let mut v = vec![t.to_string()];
-        v.extend(a.iter().map(|s| s.to_string()));
+        v.extend(a.iter().map(std::string::ToString::to_string));
         v
     })
 }
@@ -296,7 +296,7 @@ pub mod windows {
             .reply()
             .map_err(|e| e.to_string())?
             .value32()
-            .map(|v| v.collect())
+            .map(std::iter::Iterator::collect)
             .unwrap_or_default();
         let mut out = Vec::new();
         for id in ids {

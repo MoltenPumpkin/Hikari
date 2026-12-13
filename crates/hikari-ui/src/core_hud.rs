@@ -63,7 +63,7 @@ pub struct CoreHud<'a> {
 impl<Message> canvas::Program<Message> for CoreHud<'_> {
     type State = ();
 
-    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(&self, (): &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
         let layout = Layout::new(bounds.size(), self.model.setup);
         let mut back = Frame::new(renderer, bounds.size());
         crate::hud::background(&mut back, bounds.size(), self.model.theme, self.model.background);

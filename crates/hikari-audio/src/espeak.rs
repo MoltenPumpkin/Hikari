@@ -130,7 +130,7 @@ pub fn split_sentences(text: &str) -> Vec<String> {
         let ends = matches!(c, '.' | '!' | '?' | '\n')
             && chars.get(i + 1).is_none_or(|n| n.is_whitespace())
             // "3.5" and "a.m." are not sentence ends.
-            && !(c == '.' && i > 0 && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit()))
+            && !(c == '.' && i > 0 && chars.get(i + 1).is_some_and(char::is_ascii_digit))
             && !(c == '.' && i >= 2 && chars[i - 2] == '.');
         if ends {
             let s = cur.trim().to_string();

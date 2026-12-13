@@ -57,7 +57,7 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("--help" | "-h") => {
-            print!("{}", HELP);
+            print!("{HELP}");
             ExitCode::SUCCESS
         }
         Some(_) => usage(),
@@ -352,7 +352,7 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32, saved: &Path) -> Ex
             print!("\r{:70}\r", "");
         }
     };
-    while read < total || (read < hard_stop && ears.as_ref().is_some_and(|e| e.is_listening())) {
+    while read < total || (read < hard_stop && ears.as_ref().is_some_and(hikari_audio::engine::Ears::is_listening)) {
         if let Err(e) = mic.read(&mut buf) {
             clear(live);
             println!("Microphone stopped: {e}");

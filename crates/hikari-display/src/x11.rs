@@ -57,7 +57,7 @@ fn place_on(
         .get_property(false, root, atoms._NET_SUPPORTED, AtomEnum::ATOM, 0, 4096)?
         .reply()
         .ok()
-        .and_then(|r| r.value32().map(|v| v.collect()))
+        .and_then(|r| r.value32().map(std::iter::Iterator::collect))
         .unwrap_or_default();
 
     // Keep the compositor on for this window, so translucency still works when

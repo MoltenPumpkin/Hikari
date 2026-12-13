@@ -110,7 +110,7 @@ impl Router {
                 match Template::parse(p) {
                     Ok(t) => templates.push(t),
                     Err(e) => {
-                        errors.push(SpecError { origin: spec.id.clone(), message: format!("phrase \"{p}\": {e}") })
+                        errors.push(SpecError { origin: spec.id.clone(), message: format!("phrase \"{p}\": {e}") });
                     }
                 }
             }

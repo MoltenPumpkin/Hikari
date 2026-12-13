@@ -84,7 +84,7 @@ impl Edid {
         let serial = self
             .serial_text
             .as_ref()
-            .map(|s| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
+            .map(|s| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>())
             .filter(|s| !s.is_empty())
             .or_else(|| self.real_serial_number().map(|n| n.to_string()))
             .unwrap_or_else(|| format!("h{:08x}", self.hash));

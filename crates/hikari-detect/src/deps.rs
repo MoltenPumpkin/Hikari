@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn install_commands() {
-        let pk = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let pk = |v: &[&str]| v.iter().map(std::string::ToString::to_string).collect::<Vec<_>>();
         assert_eq!(
             install_command(&PackageManager::Apt, &Privilege::Sudo, false, &pk(&["a", "b"])).unwrap(),
             "sudo apt install a b"

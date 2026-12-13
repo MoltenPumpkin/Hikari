@@ -191,22 +191,17 @@ impl App {
     fn preview_frame(&mut self) {
         let Some(p) = &self.opts.preview else { return };
         let t = self.started.elapsed().as_secs_f32();
-        match p.voice {
-            Some(v) => {
-                let level = match v.phase {
-                    VoicePhase::Listening | VoicePhase::Speaking if v.level == 0.0 => {
-                        hikari_core::demo::synthetic_level(t)
-                    }
-                    _ => v.level,
-                };
-                self.voice = VoiceState { level, ..v };
-                self.caption = p.caption.clone();
-            }
-            None => {
-                let (v, c) = hikari_core::demo::state_at(t % (hikari_core::demo::duration() + 2.0));
-                self.voice = v;
-                self.caption = c;
-            }
+        if let Some(v) = p.voice {
+            let level = match v.phase {
+                VoicePhase::Listening | VoicePhase::Speaking if v.level == 0.0 => hikari_core::demo::synthetic_level(t),
+                _ => v.level,
+            };
+            self.voice = VoiceState { level, ..v };
+            self.caption = p.caption.clone();
+        } else {
+            let (v, c) = hikari_core::demo::state_at(t % (hikari_core::demo::duration() + 2.0));
+            self.voice = v;
+            self.caption = c;
         }
         if let Some(m) = &p.media {
             // Speech has gaps between words; the made-up voice does too.
@@ -272,7 +267,7 @@ impl App {
         }
         let wanted = self.wanted();
         let mut tasks = Vec::new();
-        for (id, w) in self.windows.iter_mut() {
+        for (id, w) in &mut self.windows {
             let Kind::Surface(s) = &mut w.kind else { continue };
             match wanted.iter().find(|d| d.key == s.key) {
                 Some(d) => {
@@ -398,19 +393,16 @@ impl App {
                 _ => surface::centered(s, (overlay::CARD.width * ts) as u32, (overlay::CARD.height * ts) as u32),
             });
             settings.platform_specific.override_redirect = self.is_x11() && rect.is_some();
-            match rect {
-                Some(r) => {
-                    let (at, size) = self.logical(r);
-                    settings.position = Position::Specific(at);
-                    settings.size = size;
-                }
-                None => {
-                    settings.size = match &kind {
-                        Kind::Toast(_) => Size::new(440.0, 118.0),
-                        _ => overlay::CARD,
-                    };
-                    settings.position = Position::Centered;
-                }
+            if let Some(r) = rect {
+                let (at, size) = self.logical(r);
+                settings.position = Position::Specific(at);
+                settings.size = size;
+            } else {
+                settings.size = match &kind {
+                    Kind::Toast(_) => Size::new(440.0, 118.0),
+                    _ => overlay::CARD,
+                };
+                settings.position = Position::Centered;
             }
         }
         let (id, open) = window::open(settings);
@@ -636,7 +628,7 @@ impl App {
         let theme_id = self.setup.as_ref().map(|s| s.theme.id.clone()).unwrap_or_default();
 
         let mut tasks = Vec::new();
-        for (id, w) in self.windows.iter_mut() {
+        for (id, w) in &mut self.windows {
             if w.until.is_some_and(|t| now >= t) && self.opts.preview.is_none() {
                 w.closing = true;
             }

@@ -16,7 +16,7 @@ pub fn detect_os(host: &Host) -> OsInfo {
     let kernel = host.read_trim("/proc/sys/kernel/osrelease").unwrap_or_default();
     OsInfo {
         id: get("ID").to_ascii_lowercase(),
-        id_like: get("ID_LIKE").split_whitespace().map(|s| s.to_ascii_lowercase()).collect(),
+        id_like: get("ID_LIKE").split_whitespace().map(str::to_ascii_lowercase).collect(),
         name: get("NAME"),
         pretty_name: get("PRETTY_NAME"),
         version_id: get("VERSION_ID"),

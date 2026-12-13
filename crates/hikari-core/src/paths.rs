@@ -94,6 +94,26 @@ impl Paths {
         self.state.clone()
     }
 
+    /// The `*.toml` files in `dir` as `(file stem, text)`, sorted by name,
+    /// and a message for each that could not be read. A missing directory
+    /// gives nothing.
+    pub fn toml_files(dir: &Path) -> (Vec<(String, String)>, Vec<String>) {
+        let mut found = Vec::new();
+        let mut errors = Vec::new();
+        let Ok(entries) = std::fs::read_dir(dir) else { return (found, errors) };
+        let mut files: Vec<PathBuf> =
+            entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "toml")).collect();
+        files.sort();
+        for path in files {
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
+            match std::fs::read_to_string(&path) {
+                Ok(text) => found.push((id, text)),
+                Err(e) => errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        (found, errors)
+    }
+
     /// Create `dir` and its parents if missing.
     pub fn ensure(dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)

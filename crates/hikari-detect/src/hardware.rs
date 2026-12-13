@@ -74,12 +74,11 @@ fn online_cpus(host: &Host) -> Option<u32> {
     let ranges = host.read_trim("/sys/devices/system/cpu/online")?;
     let mut n = 0;
     for part in ranges.split(',') {
-        match part.split_once('-') {
-            Some((a, b)) => n += b.trim().parse::<u32>().ok()? - a.trim().parse::<u32>().ok()? + 1,
-            None => {
-                part.trim().parse::<u32>().ok()?;
-                n += 1
-            }
+        if let Some((a, b)) = part.split_once('-') {
+            n += b.trim().parse::<u32>().ok()? - a.trim().parse::<u32>().ok()? + 1
+        } else {
+            part.trim().parse::<u32>().ok()?;
+            n += 1;
         }
     }
     Some(n)

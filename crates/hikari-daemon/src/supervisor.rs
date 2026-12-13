@@ -99,7 +99,7 @@ pub async fn run(daemon: Arc<Daemon>, program: PathBuf) {
         tracing::warn!("the UI stopped ({how}); restarting in {:.1} s", delay.as_secs_f32());
         daemon.set_shell_status(ShellStatus::Restarting { attempt });
         tokio::select! {
-            _ = tokio::time::sleep(delay) => {}
+            () = tokio::time::sleep(delay) => {}
             _ = shutdown.changed() => return,
         }
     }

@@ -361,13 +361,14 @@ fn main_loop(
         };
         match input {
             Input::Closed | Input::Request(Request::Shutdown) => return,
-            Input::Request(Request::Speak { id, text }) => match voice {
-                Some(v) => v.speak(id, text),
-                None => {
+            Input::Request(Request::Speak { id, text }) => {
+                if let Some(v) = voice {
+                    v.speak(id, text)
+                } else {
                     let _ = events.send(Event::Speaking { id });
                     let _ = events.send(Event::Spoke { id, interrupted: false });
                 }
-            },
+            }
             Input::Request(Request::Hush) => {
                 if let Some(v) = voice {
                     v.hush();
@@ -398,7 +399,7 @@ fn main_loop(
                 }
             }
             Input::Playback { level, bands } => {
-                let own_voice = voice.is_some_and(|v| v.is_speaking());
+                let own_voice = voice.is_some_and(super::speaker::Voice::is_speaking);
                 let _ = events.send(Event::Playback { level, bands, heard, own_voice });
             }
             Input::Request(Request::Listen { seconds }) => match ears.as_deref_mut() {
@@ -440,8 +441,8 @@ fn main_loop(
                 let now = crate::engine::level(&chunk);
                 heard = if now > heard { now } else { heard * 0.9 + now * 0.1 };
                 let Some(e) = ears.as_deref_mut() else { continue };
-                e.mute_wake = voice.is_some_and(|v| v.says_own_name());
-                e.paused = voice.is_some_and(|v| v.is_speaking());
+                e.mute_wake = voice.is_some_and(super::speaker::Voice::says_own_name);
+                e.paused = voice.is_some_and(super::speaker::Voice::is_speaking);
                 let heard_all = e.feed(&chunk);
                 let finished = heard_all.iter().any(|h| matches!(h, Heard::Utterance { .. }));
                 // Show the words as they are said: transcribe what there is so

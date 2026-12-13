@@ -57,7 +57,7 @@ fn same_connector(a: &str, b: &str) -> bool {
         s.replace("DisplayPort", "DP")
             .replace("HDMI-A", "HDMI")
             .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
+            .filter(char::is_ascii_alphanumeric)
             .collect::<String>()
             .to_ascii_uppercase()
     };
@@ -85,7 +85,7 @@ fn from_edid(m: &mut Monitor, edid: Option<&Edid>, pnp_ids: Option<&str>) {
 /// An identifier for a monitor without a readable EDID (virtual displays,
 /// some docks): it can only be tied to its connector.
 fn fallback_id(m: &Monitor) -> String {
-    let clean = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
+    let clean = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>();
     let parts: Vec<String> = [clean(&m.make), clean(&m.model)]
         .into_iter()
         .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("unknown"))

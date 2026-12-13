@@ -328,7 +328,7 @@ fn tts_in(dir: &Path) -> Option<TtsFiles> {
         for p in path {
             v = v.and_then(|x| x.get(p));
         }
-        v.and_then(|x| x.as_f64()).map_or(default, |x| x as f32)
+        v.and_then(serde_json::Value::as_f64).map_or(default, |x| x as f32)
     };
     let espeak_voice = json
         .as_ref()

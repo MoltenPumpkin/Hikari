@@ -243,20 +243,21 @@ impl Conversation {
     }
 
     fn refresh_examples(&self) {
-        *self.examples.write().unwrap_or_else(|e| e.into_inner()) = crate::suggest::examples(&self.list(None));
+        *self.examples.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            crate::suggest::examples(&self.list(None));
     }
 
     /// Commands that what is being said may be heading for.
     pub fn suggest(&self, partial: &str) -> Vec<hikari_core::ipc::Suggestion> {
-        crate::suggest::suggest(&self.examples.read().unwrap_or_else(|e| e.into_inner()), partial, 5)
+        crate::suggest::suggest(&self.examples.read().unwrap_or_else(std::sync::PoisonError::into_inner), partial, 5)
     }
 
     fn talk(&self) -> MutexGuard<'_, Talk> {
-        self.talk.lock().unwrap_or_else(|e| e.into_inner())
+        self.talk.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn router(&self) -> Arc<Router> {
-        self.router.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.router.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// Re-read the user's command files.
@@ -265,13 +266,13 @@ impl Conversation {
         for e in &errors {
             tracing::warn!("{e}");
         }
-        *self.router.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(router);
-        *self.spec_errors.lock().unwrap_or_else(|e| e.into_inner()) = errors;
+        *self.router.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(router);
+        *self.spec_errors.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = errors;
         self.refresh_examples();
     }
 
     pub fn warnings(&self) -> Vec<String> {
-        self.spec_errors.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.spec_errors.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     pub fn command_count(&self) -> usize {
@@ -280,7 +281,7 @@ impl Conversation {
 
     /// Commands for `hikari commands`, filtered by `query` (id, category, summary or example).
     pub fn list(&self, query: Option<&str>) -> Vec<CommandInfo> {
-        let q = query.map(|q| q.to_lowercase());
+        let q = query.map(str::to_lowercase);
         let mut v: Vec<CommandInfo> = self
             .router()
             .commands()
@@ -631,7 +632,7 @@ impl Conversation {
             }
             Event::Listening => {
                 daemon.duck();
-                daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() })
+                daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() });
             }
             Event::SpeechStarted => {}
             Event::Level { level } => {
@@ -690,7 +691,7 @@ impl Conversation {
             }
             Event::Speaking { .. } => {
                 daemon.duck();
-                daemon.set_voice(VoiceState { phase: VoicePhase::Speaking, ..Default::default() })
+                daemon.set_voice(VoiceState { phase: VoicePhase::Speaking, ..Default::default() });
             }
             Event::Spoke { id, interrupted } => {
                 daemon.set_voice(daemon.rest_voice());

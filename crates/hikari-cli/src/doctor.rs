@@ -86,7 +86,7 @@ pub async fn run(host: &Host, paths: &Paths, args: DoctorArgs) -> Result<i32> {
     if args.watch {
         watch(host, paths, detection.profile).await?;
     }
-    Ok(if missing_required { 1 } else { 0 })
+    Ok(i32::from(missing_required))
 }
 
 fn render(out: &mut String, host: &Host, paths: &Paths, d: &hikari_detect::Detection, results: &[DepResult]) {
@@ -100,7 +100,8 @@ fn render(out: &mut String, host: &Host, paths: &Paths, d: &hikari_detect::Detec
     row(out, "Kernel", format!("{}  {}", p.os.kernel, p.os.arch));
     let pm = match &p.packages.primary {
         Some(pm) => {
-            let others: Vec<_> = p.packages.available.iter().skip(1).map(|x| x.as_str()).collect();
+            let others: Vec<_> =
+                p.packages.available.iter().skip(1).map(hikari_core::profile::PackageManager::as_str).collect();
             let extra = if others.is_empty() { String::new() } else { format!(", also {}", others.join(", ")) };
             format!("{pm} {}", dim(&format!("(root via {}{extra})", p.packages.privilege)))
         }
@@ -151,7 +152,7 @@ fn render(out: &mut String, host: &Host, paths: &Paths, d: &hikari_detect::Detec
             row(out, "XWayland", yes_no(s.x11_available));
         }
         DisplayServer::X11 => {
-            row(out, "Compositing", if s.compositing { "yes".into() } else { style::warn("no (no translucency)") })
+            row(out, "Compositing", if s.compositing { "yes".into() } else { style::warn("no (no translucency)") });
         }
         _ => {}
     }
@@ -555,7 +556,7 @@ async fn watch(host: &Host, paths: &Paths, mut profile: SystemProfile) -> Result
         loop {
             tokio::select! {
                 Some(s) = rx.recv() => { sections.insert(s); }
-                _ = &mut deadline => break,
+                () = &mut deadline => break,
             }
         }
         let sections: Vec<Section> = sections.into_iter().collect();

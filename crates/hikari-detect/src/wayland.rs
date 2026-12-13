@@ -100,7 +100,7 @@ impl Dispatch<zxdg_output_manager_v1::ZxdgOutputManagerV1, ()> for State {
         _: &mut Self,
         _: &zxdg_output_manager_v1::ZxdgOutputManagerV1,
         _: zxdg_output_manager_v1::Event,
-        _: &(),
+        (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {

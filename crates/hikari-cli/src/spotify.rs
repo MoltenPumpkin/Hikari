@@ -88,18 +88,17 @@ and takes a minute):
 async fn login(paths: &Paths, client_id: Option<String>) -> Result<()> {
     let config = Config::load(&paths.config_file()).config.spotify;
     let file = token_file(paths);
-    let client_id = match client_id
+    let client_id = if let Some(id) = client_id
         .or_else(|| Some(config.client_id.clone()).filter(|c| !c.trim().is_empty()))
         .or_else(|| Tokens::load(&file).map(|t| t.client_id))
     {
-        Some(id) => id.trim().to_string(),
-        None => {
-            print!("{SETUP}\nClient ID: ");
-            std::io::stdout().flush()?;
-            let mut line = String::new();
-            std::io::stdin().lock().read_line(&mut line)?;
-            line.trim().to_string()
-        }
+        id.trim().to_string()
+    } else {
+        print!("{SETUP}\nClient ID: ");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        line.trim().to_string()
     };
     if client_id.len() < 16 || !client_id.chars().all(|c| c.is_ascii_alphanumeric()) {
         bail!("that doesn't look like a Client ID (32 letters and digits from the app's page)");

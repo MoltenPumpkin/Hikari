@@ -208,7 +208,7 @@ mod tests {
         let globals: Vec<String> =
             ["wl_compositor", "zwlr_layer_shell_v1", "ext_idle_notifier_v1", "zwlr_foreign_toplevel_manager_v1"]
                 .iter()
-                .map(|s| s.to_string())
+                .map(std::string::ToString::to_string)
                 .collect();
         let s = support_from_globals(&globals);
         assert!(s.layer_shell && s.idle_notify && s.foreign_toplevel);

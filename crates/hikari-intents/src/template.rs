@@ -361,9 +361,10 @@ fn sounds_same(a: &str, b: &str) -> bool {
         if keys.len() > 50_000 {
             keys.clear();
         }
-        let mut key = |w: &str| match keys.get(w) {
-            Some(k) => k.clone(),
-            None => {
+        let mut key = |w: &str| {
+            if let Some(k) = keys.get(w) {
+                k.clone()
+            } else {
                 let k = sound_key(w);
                 keys.insert(w.to_string(), k.clone());
                 k
@@ -398,7 +399,7 @@ fn spelling(a: &str, b: &str) -> f32 {
 /// the recognisers mix them up most: "mute", "moot", "mood" and "newt" all
 /// give "mat".
 pub fn sound_key(word: &str) -> String {
-    let w: Vec<char> = word.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_lowercase()).collect();
+    let w: Vec<char> = word.chars().filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_lowercase()).collect();
     let mut w: String = w.into_iter().collect();
     for (from, to) in [("kn", "n"), ("wr", "r"), ("ps", "s"), ("wh", "w")] {
         if let Some(rest) = w.strip_prefix(from) {

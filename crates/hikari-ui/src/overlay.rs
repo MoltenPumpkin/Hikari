@@ -41,7 +41,14 @@ fn panel(f: &mut Frame, size: Size, theme: &Theme, a: f32, background: f32, acce
 impl<Message> canvas::Program<Message> for IdentifyView<'_> {
     type State = ();
 
-    fn draw(&self, _: &(), renderer: &Renderer, _: &iced::Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        (): &(),
+        renderer: &Renderer,
+        _: &iced::Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
         let size = bounds.size();
         let th = self.theme;
         let c = &th.colors;
@@ -135,7 +142,14 @@ impl<Message> canvas::Program<Message> for IdentifyView<'_> {
 impl<Message> canvas::Program<Message> for ToastView<'_> {
     type State = ();
 
-    fn draw(&self, _: &(), renderer: &Renderer, _: &iced::Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        (): &(),
+        renderer: &Renderer,
+        _: &iced::Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
         let size = bounds.size();
         let th = self.theme;
         let c = &th.colors;

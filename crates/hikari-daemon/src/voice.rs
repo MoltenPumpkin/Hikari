@@ -28,7 +28,7 @@ pub struct VoiceLink {
 impl VoiceLink {
     /// Send a request; false when the worker is not running.
     pub fn send(&self, r: Request) -> bool {
-        self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|tx| tx.send(r).is_ok())
+        self.tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|tx| tx.send(r).is_ok())
     }
 
     /// Say `text`; returns its id, or `None` when there is no worker.
@@ -38,25 +38,25 @@ impl VoiceLink {
     }
 
     pub fn is_running(&self) -> bool {
-        self.tx.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        self.tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
     }
 
     fn connect(&self, tx: Option<UnboundedSender<Request>>) {
-        *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = tx;
+        *self.tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = tx;
     }
 
     pub fn set_status(&self, s: impl Into<String>) {
-        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = s.into();
+        *self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = s.into();
     }
 
     pub fn status(&self) -> String {
-        let s = self.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let s = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if s.is_empty() { "not started".into() } else { s }
     }
 
     /// Remember a worker warning for `hikari status` (latest ten, no repeats).
     pub fn warn(&self, message: String) {
-        let mut w = self.warnings.lock().unwrap_or_else(|e| e.into_inner());
+        let mut w = self.warnings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !w.contains(&message) {
             w.push(message);
             if w.len() > 10 {
@@ -66,11 +66,11 @@ impl VoiceLink {
     }
 
     pub fn warnings(&self) -> Vec<String> {
-        self.warnings.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.warnings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     fn clear_warnings(&self) {
-        self.warnings.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.warnings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 }
 
@@ -127,7 +127,7 @@ pub async fn supervise(daemon: Arc<Daemon>, program: PathBuf) {
                 tracing::warn!("the speech worker stopped ({how}); restarting in {:.1} s", delay.as_secs_f32());
                 daemon.talk.voice.set_status(format!("restarting after: {how}"));
                 tokio::select! {
-                    _ = tokio::time::sleep(delay) => {}
+                    () = tokio::time::sleep(delay) => {}
                     _ = shutdown.changed() => return,
                 }
             }
@@ -197,23 +197,20 @@ async fn run_once(
     let mut events = BufReader::new(stdout).lines();
     let ended = loop {
         tokio::select! {
-            line = events.next_line() => match line {
-                Ok(Some(l)) => match serde_json::from_str::<Event>(&l) {
-                    Ok(e) => {
-                        let (d, talk) = (daemon.clone(), daemon.talk.clone());
-                        // Events that run commands must not hold up the levels.
-                        if matches!(e, Event::Heard { .. }) {
-                            tokio::spawn(async move { talk.on_voice_event(&d, e).await });
-                        } else {
-                            talk.on_voice_event(&d, e).await;
-                        }
+            line = events.next_line() => if let Ok(Some(l)) = line { match serde_json::from_str::<Event>(&l) {
+                Ok(e) => {
+                    let (d, talk) = (daemon.clone(), daemon.talk.clone());
+                    // Events that run commands must not hold up the levels.
+                    if matches!(e, Event::Heard { .. }) {
+                        tokio::spawn(async move { talk.on_voice_event(&d, e).await });
+                    } else {
+                        talk.on_voice_event(&d, e).await;
                     }
-                    Err(e) => tracing::debug!("unreadable worker event ({e}): {l}"),
-                },
-                _ => {
-                    let status = child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
-                    break Ended::Crashed(status);
                 }
+                Err(e) => tracing::debug!("unreadable worker event ({e}): {l}"),
+            } } else {
+                let status = child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+                break Ended::Crashed(status);
             },
             _ = settings.changed() => {
                 if daemon.lock().config.voice != *cfg {

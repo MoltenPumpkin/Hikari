@@ -198,11 +198,11 @@ impl Commands {
         if ctx.spotify != self.spotify.config() {
             self.spotify.set_config(ctx.spotify.clone());
         }
-        *self.ctx.write().unwrap_or_else(|e| e.into_inner()) = ctx;
+        *self.ctx.write().unwrap_or_else(std::sync::PoisonError::into_inner) = ctx;
     }
 
     fn ctx(&self) -> Context {
-        self.ctx.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.ctx.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// Show a desktop notification; `urgent` keeps it on screen until dismissed.
@@ -270,11 +270,12 @@ impl Commands {
 
     /// Re-read the installed apps (after installing or removing one).
     pub fn reload_apps(&self) {
-        *self.apps.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(apps::Index::load(&apps::dirs()));
+        *self.apps.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Arc::new(apps::Index::load(&apps::dirs()));
     }
 
     pub fn lexicon(&self) -> Names {
-        Names { apps: self.apps.read().unwrap_or_else(|e| e.into_inner()).clone(), ctx: self.ctx() }
+        Names { apps: self.apps.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone(), ctx: self.ctx() }
     }
 
     fn zone(&self) -> TimeZone {
@@ -875,7 +876,7 @@ impl Commands {
             // ---- apps ----
             "app.open" | "app.close" | "app.focus" => {
                 let wanted = text("app").ok_or("which app?")?;
-                let index = self.apps.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let index = self.apps.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                 let Some((app, _)) = index.find(&wanted) else {
                     return Err(format!("I couldn't find an app called {wanted}"));
                 };
@@ -899,7 +900,7 @@ impl Commands {
             }
             "app.running" => {
                 let wins = apps::windows::list()?;
-                let index = self.apps.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let index = self.apps.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                 let mut names: Vec<String> = Vec::new();
                 for w in &wins {
                     let name = index
@@ -1113,13 +1114,13 @@ impl Commands {
     }
 
     fn random(&self, low: i64, high: i64) -> i64 {
-        self.rng.lock().unwrap_or_else(|e| e.into_inner()).0.range(low, high)
+        self.rng.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.range(low, high)
     }
 
     /// A random line from `text`, never the same as last time.
     fn pick(&self, text: &str) -> String {
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        let mut g = self.rng.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.rng.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut i = g.0.range(0, lines.len() as i64 - 1) as usize;
         if i == g.1 && lines.len() > 1 {
             i = (i + 1) % lines.len();

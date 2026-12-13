@@ -361,11 +361,11 @@ fn percent(words: &[String]) -> Option<(Value, f32)> {
     let v = match w.as_slice() {
         [n, "percent"] | [n, "per", "cent"] => num(n)?,
         [n] if num(n).is_some() => return Some((Value::Percent(num(n)?.min(100.0)), 0.95)),
-        ["half"] | ["halfway"] => 50.0,
+        ["half" | "halfway"] => 50.0,
         ["a", "quarter"] | ["quarter"] => 25.0,
         ["three", "quarters"] => 75.0,
-        ["max"] | ["maximum"] | ["full"] | ["100"] => 100.0,
-        ["min"] | ["minimum"] | ["zero"] => 0.0,
+        ["max" | "maximum" | "full" | "100"] => 100.0,
+        ["min" | "minimum" | "zero"] => 0.0,
         _ => return None,
     };
     Some((Value::Percent(v.min(100.0)), 1.0))

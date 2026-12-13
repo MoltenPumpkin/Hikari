@@ -125,7 +125,7 @@ impl Daemon {
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn broadcast(&self, msg: ToShell) {
@@ -392,7 +392,7 @@ impl Daemon {
     pub fn status(&self) -> Status {
         let inner = self.lock();
         let mut warnings = inner.config_warnings.clone();
-        warnings.extend(inner.themes.errors.iter().map(|e| e.to_string()));
+        warnings.extend(inner.themes.errors.iter().map(std::string::ToString::to_string));
         warnings.extend(inner.setup_warnings.iter().cloned());
         warnings.extend(self.talk.warnings());
         warnings.extend(self.talk.voice.warnings().into_iter().map(|w| format!("voice: {w}")));

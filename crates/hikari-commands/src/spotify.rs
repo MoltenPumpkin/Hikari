@@ -538,11 +538,11 @@ impl Spotify {
     }
 
     pub fn set_config(&self, config: SpotifyConfig) {
-        *self.config.write().unwrap_or_else(|e| e.into_inner()) = config;
+        *self.config.write().unwrap_or_else(std::sync::PoisonError::into_inner) = config;
     }
 
     pub fn config(&self) -> SpotifyConfig {
-        self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.config.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     pub fn token_file(&self) -> &Path {

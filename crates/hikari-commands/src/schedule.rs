@@ -99,13 +99,13 @@ impl Schedule {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).is_err() {
+        if std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)).is_err() {
             tracing::warn!("could not save {}", path.display());
         }
     }
 
     fn edit<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let r = f(&mut state);
         self.save(&state);
         drop(state);
@@ -114,7 +114,7 @@ impl Schedule {
     }
 
     fn read<R>(&self, f: impl FnOnce(&State) -> R) -> R {
-        f(&self.state.lock().unwrap_or_else(|e| e.into_inner()))
+        f(&self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     pub fn add(&self, kind: Kind, label: &str, due_ms: i64, total_s: u64) -> Item {
@@ -201,8 +201,8 @@ impl Schedule {
             // Wake for the next item, a change, or once a minute (clock jumps, suspend).
             let wait = self.next_due().map_or(60_000, |d| (d - now_ms()).clamp(0, 60_000));
             tokio::select! {
-                _ = tokio::time::sleep(std::time::Duration::from_millis(wait as u64)) => {}
-                _ = self.changed.notified() => {}
+                () = tokio::time::sleep(std::time::Duration::from_millis(wait as u64)) => {}
+                () = self.changed.notified() => {}
             }
         }
     }

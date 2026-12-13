@@ -253,7 +253,7 @@ pub async fn visibility(paths: &Paths, req: Request) -> Result<()> {
             println!("Hikari is not running.");
             return Ok(());
         }
-        return start(paths, Some(true), false, true).await.map(|_| println!("HUD shown"));
+        return start(paths, Some(true), false, true).await.map(|()| println!("HUD shown"));
     }
     finish(send(paths, req).await?)
 }

@@ -210,7 +210,8 @@ pub fn plan(i: &Inputs<'_>) -> Layout {
         if let Some(home) = &home {
             // The voice matters most: a dashboard that can have it takes the
             // place of one that can't; the others go where there's room.
-            orphans.sort_by_key(|d| !i.dashboards.get(d).is_some_and(|d| d.can_have_voice()));
+            orphans
+                .sort_by_key(|d| !i.dashboards.get(d).is_some_and(hikari_core::dashboard::Dashboard::can_have_voice));
             for id in orphans {
                 if placed.iter().any(|(_, d)| *d == id) {
                     continue;
@@ -235,7 +236,7 @@ pub fn plan(i: &Inputs<'_>) -> Layout {
         }
     }
     // Something must be able to show the conversation.
-    if !placed.iter().any(|(_, d)| i.dashboards.get(d).is_some_and(|d| d.can_have_voice()))
+    if !placed.iter().any(|(_, d)| i.dashboards.get(d).is_some_and(hikari_core::dashboard::Dashboard::can_have_voice))
         && let Some(home) = &home
         && let Some(default) = i.dashboards.get(dashboard::DEFAULT)
     {
@@ -249,7 +250,7 @@ pub fn plan(i: &Inputs<'_>) -> Layout {
         let d = i.dashboards.get(d).expect("checked");
         d.show == Show::Always || i.visible
     };
-    let voiced = |d: &str| i.dashboards.get(d).is_some_and(|d| d.can_have_voice());
+    let voiced = |d: &str| i.dashboards.get(d).is_some_and(hikari_core::dashboard::Dashboard::can_have_voice);
     let owner = |placed: &[(String, String)]| -> Option<usize> {
         let candidates: Vec<usize> =
             (0..placed.len()).filter(|&k| voiced(&placed[k].1) && shown(&placed[k].1)).collect();
@@ -272,7 +273,7 @@ pub fn plan(i: &Inputs<'_>) -> Layout {
         {
             let origin = placed[k].0.clone();
             let mode = i.dashboards.get(&placed[k].1).map(|d| d.mode);
-            for (m, d) in placed.iter_mut() {
+            for (m, d) in &mut placed {
                 if m == target && i.dashboards.get(d).map(|d| d.mode) == mode {
                     *m = origin.clone();
                 }

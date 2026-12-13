@@ -134,7 +134,7 @@ pub async fn remove_old_echo_cancel() {
     }
     match pactl(&["unload-module", &ec.module.to_string()]).await {
         Ok(_) => {
-            tracing::info!("removed the echo canceller an earlier version left; output back on {}", ec.sink_master)
+            tracing::info!("removed the echo canceller an earlier version left; output back on {}", ec.sink_master);
         }
         Err(e) => tracing::warn!("couldn't remove an old echo canceller: {e}"),
     }

@@ -73,7 +73,14 @@ fn unit(d: &Dashboard, size: Size) -> f32 {
 impl<Message> canvas::Program<Message> for GridView<'_> {
     type State = ();
 
-    fn draw(&self, _: &(), renderer: &Renderer, _: &iced::Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        (): &(),
+        renderer: &Renderer,
+        _: &iced::Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
         let m = &self.model;
         let size = bounds.size();
         let u = unit(m.dashboard, size);

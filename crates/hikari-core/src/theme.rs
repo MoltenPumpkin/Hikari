@@ -98,22 +98,10 @@ impl Themes {
 
     /// Built-ins plus every `*.toml` in `dir` (missing directory is fine).
     pub fn load(dir: &Path) -> Self {
-        let mut user = Vec::new();
-        let mut errors = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            let mut files: Vec<_> =
-                entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "toml")).collect();
-            files.sort();
-            for path in files {
-                let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => user.push((id, text)),
-                    Err(e) => errors.push(ThemeError::Invalid { id, message: e.to_string() }),
-                }
-            }
-        }
+        let (user, unread) = crate::paths::Paths::toml_files(dir);
         let mut themes = Self::from_sources(&user);
-        themes.errors.splice(0..0, errors);
+        let unread = unread.into_iter().map(|message| ThemeError::Invalid { id: dir.display().to_string(), message });
+        themes.errors.splice(0..0, unread);
         themes
     }
 

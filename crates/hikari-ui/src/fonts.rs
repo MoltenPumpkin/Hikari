@@ -23,7 +23,7 @@ pub const BUNDLED: &[(&str, Weight, &[u8])] = &[
 /// run time, so each distinct name is leaked once (a handful at most).
 pub fn family(name: &str) -> &'static str {
     static NAMES: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
-    let mut names = NAMES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    let mut names = NAMES.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(n) = names.get(name) {
         return n;
     }

@@ -89,7 +89,7 @@ mod tests {
             id: id.into(),
             category: "x".into(),
             summary: summary.into(),
-            examples: examples.iter().map(|s| s.to_string()).collect(),
+            examples: examples.iter().map(std::string::ToString::to_string).collect(),
             confirm: false,
         };
         vec![

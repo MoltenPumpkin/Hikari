@@ -53,12 +53,11 @@ pub fn merge(base: &mut Table, over: &Table) {
 fn merge_table(base: &mut Table, over: &Table, prefix: &str, touched: &mut Vec<String>) {
     for (key, value) in over {
         let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
-        match (base.get_mut(key), value) {
-            (Some(Value::Table(b)), Value::Table(o)) => merge_table(b, o, &path, touched),
-            _ => {
-                base.insert(key.clone(), value.clone());
-                touched.push(path);
-            }
+        if let (Some(Value::Table(b)), Value::Table(o)) = (base.get_mut(key), value) {
+            merge_table(b, o, &path, touched)
+        } else {
+            base.insert(key.clone(), value.clone());
+            touched.push(path);
         }
     }
 }

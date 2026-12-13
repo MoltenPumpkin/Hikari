@@ -176,7 +176,7 @@ impl WakeWord for Kws {
         let lib = &self.sherpa.lib;
         // SAFETY: stream and spotter are valid; samples outlive the call.
         unsafe {
-            lib.SherpaOnnxOnlineStreamAcceptWaveform(self.stream, 16_000, samples.as_ptr(), samples.len() as i32)
+            lib.SherpaOnnxOnlineStreamAcceptWaveform(self.stream, 16_000, samples.as_ptr(), samples.len() as i32);
         };
         self.fed += samples.len();
         let mut found = None;
