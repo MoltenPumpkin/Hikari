@@ -29,6 +29,44 @@ pub const KEYWORDS: &str = "\
 ▁HE ▁C AR RY @HIKARI
 ";
 
+/// Whether transcribed `text` begins with something like "Hikari" ("Hi Kari",
+/// "Hey Hikari", "Hekari"), for spotting wake words the spotter missed.
+pub fn begins_with_wake_word(text: &str) -> bool {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .take(4)
+        .collect();
+    // The name, perhaps split in two, as the first word or after "hey", "hi" or "ok".
+    let starts = if words.first().is_some_and(|w| matches!(w.as_str(), "hey" | "hi" | "ok" | "okay")) {
+        &[0, 1][..]
+    } else {
+        &[0][..]
+    };
+    starts.iter().any(|&i| {
+        (i + 1..=(i + 2).min(words.len())).any(|j| {
+            let joined = words[i..j].concat();
+            joined.len() >= 5 && edit_distance(&joined, "hikari") <= 2
+        })
+    })
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let next = (row[j + 1] + 1).min(row[j] + 1).min(prev + usize::from(ca != cb));
+            prev = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[b.len()]
+}
+
 /// Speech recognition models, best first, when `stt_model = "auto"`.
 pub const STT_PREFERENCE: &[&str] =
     &["moonshine-base-en", "moonshine-tiny-en", "whisper-base.en", "whisper-tiny.en", "whisper-small.en"];
@@ -285,6 +323,17 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         for n in names {
             std::fs::write(dir.join(n), "x").unwrap();
+        }
+    }
+
+    #[test]
+    fn wake_word_in_text() {
+        for yes in ["Hikari, what time is it?", "Hi Kari what time", "Hey Hikari.", "Hekari, stop", "hikary open files"]
+        {
+            assert!(begins_with_wake_word(yes), "{yes}");
+        }
+        for no in ["What time is it?", "Hi there", "Hickory dickory dock", "I carry it", "", "Okay"] {
+            assert!(!begins_with_wake_word(no), "{no}");
         }
     }
 

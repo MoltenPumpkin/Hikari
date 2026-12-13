@@ -98,7 +98,7 @@ impl Default for VoiceConfig {
             enabled: true,
             microphone: "auto".into(),
             speaker: "auto".into(),
-            wake_sensitivity: 0.5,
+            wake_sensitivity: 0.65,
             stt_model: "auto".into(),
             tts_voice: "auto".into(),
             speech_rate: 1.0,

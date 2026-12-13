@@ -13,7 +13,7 @@
 use hikari_audio::device::{Backend, MIC_RATE};
 use hikari_audio::engine::Detection;
 use hikari_audio::engine::{EarSettings, Ears, Heard, SpeechDetector, WakeWord};
-use hikari_audio::models::{KEYWORDS, VoiceDir};
+use hikari_audio::models::{KEYWORDS, VoiceDir, begins_with_wake_word};
 use hikari_audio::sherpa::{Kws, Vad};
 use hikari_audio::sound::{read_wav, resample, write_wav};
 use hikari_audio::worker::{self, default_threads};
@@ -337,7 +337,7 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32, saved: &Path) -> Ex
     let total = (seconds * MIC_RATE as f32) as usize;
     let mut buf = vec![0.0f32; chunk];
     let (mut read, mut loudest, mut since_draw, mut peak) = (0usize, f32::MIN, 0usize, 0.0f32);
-    let (mut wakes, mut heard, mut missed) = (0, 0, 0);
+    let (mut wakes, mut heard, mut missed, mut near) = (0, 0, 0, 0);
     // Speech heard outside a request, and the last 0.6 s (the detector
     // notices speech about half a second late).
     let (mut free, mut free_on, mut recent) = (Vec::new(), false, std::collections::VecDeque::new());
@@ -394,6 +394,10 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32, saved: &Path) -> Ex
                     clear(live);
                     println!("  heard without the wake word: {}", text.trim());
                     println!("      {}", save("phrase", &free));
+                    if begins_with_wake_word(&text) {
+                        near += 1;
+                        println!("      (this began with \"Hikari\" but did not wake it)");
+                    }
                 }
                 free.clear();
             }
@@ -441,12 +445,11 @@ fn mic_test(cfg: &VoiceConfig, dir: &VoiceDir, seconds: f32, saved: &Path) -> Ex
     } else if has_wake && wakes == 0 {
         println!("Sound came through, but \"Hikari\" was never recognised. Try a short pause after it,");
         println!("or raise voice.wake_sensitivity in hikari.toml (now {:.2}; up to 1.0).", cfg.wake_sensitivity);
-    } else if has_wake && missed > 0 {
-        println!("\"Hikari\" woke it {wakes} time(s); {missed} other phrase(s) did not. If those began with");
-        println!(
-            "\"Hikari\", raise voice.wake_sensitivity in hikari.toml (now {:.2}; up to 1.0).",
-            cfg.wake_sensitivity
-        );
+    } else if has_wake && near > 0 {
+        println!("\"Hikari\" woke it {wakes} time(s) and was missed {near} time(s). To wake more easily,");
+        println!("raise voice.wake_sensitivity in hikari.toml (now {:.2}; up to 1.0).", cfg.wake_sensitivity);
+    } else if has_wake && wakes > 0 && missed == 0 {
+        println!("\"Hikari\" woke it every time ({wakes}).");
     } else if wakes > 0 && heard == 0 {
         println!("The wake word worked, but no request was recognised.");
     }
