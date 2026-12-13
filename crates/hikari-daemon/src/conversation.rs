@@ -482,17 +482,6 @@ impl Conversation {
         talk.after_speech = None;
     }
 
-    /// Whether `text` clearly asks for a command (every part high confidence).
-    fn clearly_a_command(&self, daemon: &Daemon, text: &str) -> bool {
-        self.commands.set_context(Self::context(daemon));
-        let lexicon = self.commands.lexicon();
-        let router = self.router();
-        let words = tokens(text);
-        let words = strip_wake(&words).join(" ");
-        let routing = router.route(&words, &lexicon);
-        !routing.parts.is_empty() && routing.parts.iter().all(|p| p.level(&router.thresholds) == Level::High)
-    }
-
     /// Speech ended: the words move to the transcript, but the suggestions
     /// stay on screen for a while, so there is time to read them.
     fn linger_live(&self, daemon: &Arc<Daemon>) {
@@ -663,10 +652,9 @@ impl Conversation {
                 self.live_gen.fetch_add(1, Ordering::SeqCst);
                 daemon.set_live(Some(Live { text, suggestions }));
             }
-            Event::Heard { text, overheard: true, .. }
-                if daemon.music_on_speakers() && !self.clearly_a_command(daemon, &text) =>
-            {
-                // Most likely the music: leave it out of the transcript.
+            Event::Heard { text, overheard: true, answer: false } if daemon.music_on_speakers() => {
+                // With music on the speakers only "Hikari …" counts: this is
+                // most likely the music, and is left out of the transcript.
                 tracing::debug!("ignored while music plays: {text}");
                 self.linger_live(daemon);
                 daemon.set_voice(daemon.rest_voice());

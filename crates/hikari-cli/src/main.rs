@@ -2,7 +2,6 @@
 
 mod control;
 mod doctor;
-mod echo;
 mod install;
 mod monitors;
 mod spotify;
@@ -85,12 +84,6 @@ enum Command {
     Spotify {
         #[command(subcommand)]
         command: Option<spotify::SpotifyCommand>,
-    },
-    /// Echo cancellation: take what your speakers play out of what Hikari
-    /// hears, so music doesn't drown you out (on, off, or status, the default).
-    EchoCancel {
-        #[arg(value_enum, default_value = "status")]
-        state: echo::EchoArg,
     },
     /// Tell Hikari something, as if said after "Hikari": `hikari say what time is it`.
     Say {
@@ -213,7 +206,6 @@ fn main() -> Result<()> {
             Command::Move { to } => control::simple(&paths, Request::MoveHud(to)).await,
             Command::Monitors { command } => monitors::run(&paths, command).await,
             Command::Spotify { command } => spotify::run(&paths, command).await,
-            Command::EchoCancel { state } => echo::run(&paths, state).await,
             Command::Dashboards => {
                 monitors::dashboards(&paths);
                 Ok(())

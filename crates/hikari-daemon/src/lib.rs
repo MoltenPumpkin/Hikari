@@ -8,7 +8,6 @@
 
 pub mod conversation;
 pub mod demo;
-pub mod echo;
 pub mod layout;
 pub mod music;
 pub mod server;
@@ -128,12 +127,8 @@ pub async fn run(opts: Options, profile: Option<SystemProfile>) -> anyhow::Resul
     if let Some(v) = voice {
         let _ = tokio::time::timeout(Duration::from_secs(4), v).await;
     }
-    // Leave the sound as it was: music back up, the echo canceller gone.
-    let _ = tokio::time::timeout(Duration::from_secs(3), async {
-        daemon.unduck_now().await;
-        echo::on_exit(&daemon).await;
-    })
-    .await;
+    // Leave the music as it was.
+    let _ = tokio::time::timeout(Duration::from_secs(3), daemon.unduck_now()).await;
     let _ = server.await;
     let _ = std::fs::remove_file(opts.paths.socket());
     Ok(())
@@ -224,29 +219,19 @@ fn fingerprint(paths: &Paths) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
 
 /// Reload when hikari.toml, monitors.toml, a theme, a dashboard or a command file changes. Polling two small
 /// directories every second costs nothing measurable and needs no inotify.
-/// Check the media players once a second, and keep the echo canceller
-/// around the output in use.
+/// Check the media players once a second.
 async fn watch_music(daemon: Arc<Daemon>) {
     let mut stop = daemon.shutdown.subscribe();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut n = 0u64;
+    // An echo canceller an earlier version set up and didn't take away.
+    sound_server::remove_old_echo_cancel().await;
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             _ = stop.changed() => return,
         }
         daemon.music_tick().await;
-        n += 1;
-        // Every 5 s, follow output changes (headphones, another output picked).
-        let want = daemon.lock().config.voice.echo_cancel;
-        if want && n.is_multiple_of(5) && daemon.talk.voice.is_running() {
-            let before = daemon.lock().music.ec_mic.clone();
-            if echo::apply(&daemon, true).await != before {
-                // The worker must listen to another microphone: restart it.
-                daemon.settings.send_modify(|n| *n += 1);
-            }
-        }
     }
 }
 

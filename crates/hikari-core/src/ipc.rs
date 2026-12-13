@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -406,8 +406,6 @@ pub enum MusicGuard {
     Off,
     /// Playing on headphones: nothing reaches the microphone.
     Headphones,
-    /// Echo cancellation removes the music from what Hikari hears.
-    EchoCancel,
     /// Playing on the speakers: only requests that start with "Hikari" count.
     WakeWordOnly,
 }
@@ -438,8 +436,7 @@ pub struct MediaLevels {
     pub bands: Vec<f32>,
     /// The speakers' level, 0 to 1.
     pub level: f32,
-    /// The microphone's level as Hikari hears it (after echo cancellation,
-    /// when on), 0 to 1.
+    /// The microphone's level, 0 to 1.
     pub heard: f32,
 }
 

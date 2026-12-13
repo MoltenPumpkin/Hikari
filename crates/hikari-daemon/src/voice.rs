@@ -148,17 +148,16 @@ async fn run_once(
     settings: &mut tokio::sync::watch::Receiver<u64>,
     shutdown: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Ended {
-    // With echo cancellation on, the worker listens to the cleaned microphone.
-    let mic = crate::echo::apply(daemon, cfg.echo_cancel).await;
-    let mut command = Command::new(program);
-    if let Some(mic) = &mic {
-        command.env("HIKARI_MICROPHONE", mic);
-    }
-    let mut child =
-        match command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn() {
-            Ok(c) => c,
-            Err(e) => return Ended::Crashed(format!("could not start {}: {e}", program.display())),
-        };
+    let mut child = match Command::new(program)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return Ended::Crashed(format!("could not start {}: {e}", program.display())),
+    };
     tracing::info!("started the speech worker (pid {})", child.id().unwrap_or(0));
     let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -217,8 +216,7 @@ async fn run_once(
                 }
             },
             _ = settings.changed() => {
-                let mic_moved = daemon.lock().music.ec_mic != mic;
-                if daemon.lock().config.voice != *cfg || mic_moved {
+                if daemon.lock().config.voice != *cfg {
                     tracing::info!("voice settings changed; restarting the speech worker");
                     let _ = tx.send(Request::Shutdown);
                     let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;

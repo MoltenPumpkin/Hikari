@@ -432,7 +432,7 @@ impl Daemon {
                 .map(|p| if inner.manual_profile.is_some() { format!("{p} (chosen by hand)") } else { p }),
             voice: inner.voice,
             voice_engine: self.talk.voice.status(),
-            music: crate::music::status(&inner.music, inner.config.voice.echo_cancel),
+            music: crate::music::status(&inner.music),
             commands: self.talk.command_count(),
             warnings,
         }

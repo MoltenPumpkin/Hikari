@@ -161,7 +161,6 @@ pub fn sample_media_levels(t: f32, guard: MusicGuard, voice: f32) -> MediaLevels
         .collect();
     let level = 0.55 + 0.15 * beat;
     let leak = match guard {
-        MusicGuard::EchoCancel => 0.035,
         MusicGuard::WakeWordOnly => 0.6,
         MusicGuard::Headphones | MusicGuard::Off => 0.0,
     };

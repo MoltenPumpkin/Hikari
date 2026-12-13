@@ -52,8 +52,7 @@ max_request_s = 12        # the longest request
 answer_window_s = 6       # how long a yes/no question waits without the wake word
 unload_after_s = 300      # free the recogniser's memory after this long idle (0: keep it)
 threads = 0               # threads for the speech models; 0 picks for your CPU
-echo_cancel = false       # take what the speakers play out of the microphone (`hikari echo-cancel on`)
-duck_music = 0.2          # music volume while Hikari listens or speaks; 1.0: leave it, 0.0: pause it
+duck_music = 0.1          # music volume while Hikari listens or speaks (mixer scale; 0.1 is very quiet); 1.0: leave it, 0.0: pause it
 music_wake_sensitivity = 0.45 # the wake word while music plays on the speakers
 
 [spotify]

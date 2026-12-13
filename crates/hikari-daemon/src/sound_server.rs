@@ -1,6 +1,5 @@
 //! The sound server, through `pactl`: which streams are playing, whether the
-//! output is headphones, turning streams down and back up, and the echo
-//! canceller. Works with PulseAudio and with PipeWire's PulseAudio server.
+//! output is headphones, and turning streams down and back up. Works with PulseAudio and with PipeWire's PulseAudio server.
 //!
 //! The parsing is kept apart from running `pactl`, so it is tested with
 //! captured output.
@@ -8,9 +7,8 @@
 use serde_json::Value;
 use tokio::process::Command;
 
-/// The echo canceller's devices.
-pub const EC_SINK: &str = "hikari_ec_sink";
-pub const EC_SOURCE: &str = "hikari_ec_source";
+/// The output an earlier version's echo canceller made.
+const OLD_EC_SINK: &str = "hikari_ec_sink";
 
 async fn pactl(args: &[&str]) -> Result<String, String> {
     let out = Command::new("pactl").args(args).kill_on_drop(true).output().await.map_err(|e| {
@@ -144,28 +142,23 @@ pub async fn default_sink() -> Result<String, String> {
     Ok(pactl(&["get-default-sink"]).await?.trim().to_string())
 }
 
-pub async fn default_source() -> Result<String, String> {
-    Ok(pactl(&["get-default-source"]).await?.trim().to_string())
-}
-
 pub async fn set_default_sink(name: &str) -> Result<(), String> {
     pactl(&["set-default-sink", name]).await.map(drop)
 }
 
 // ---------------------------------------------------------------------------
-// The echo canceller
+// Left over from earlier versions
 
-/// Hikari's echo canceller, if loaded: its module index and the output and
-/// microphone it wraps.
+/// An echo canceller an earlier version of Hikari loaded: its module and the
+/// output it wrapped.
 #[derive(Debug, Clone, PartialEq)]
-pub struct EchoCancel {
+pub struct OldEchoCancel {
     pub module: u32,
     pub sink_master: String,
-    pub source_master: String,
 }
 
-/// Find Hikari's echo canceller in `pactl list modules short`.
-pub fn parse_echo_cancel(short: &str) -> Option<EchoCancel> {
+/// Find it in `pactl list modules short`.
+pub fn parse_old_echo_cancel(short: &str) -> Option<OldEchoCancel> {
     short.lines().find_map(|line| {
         let mut cols = line.split('\t');
         let module = cols.next()?.trim().parse().ok()?;
@@ -173,53 +166,26 @@ pub fn parse_echo_cancel(short: &str) -> Option<EchoCancel> {
             return None;
         }
         let args = cols.next().unwrap_or("");
-        if !args.contains(&format!("sink_name={EC_SINK}")) {
+        if !args.contains(&format!("sink_name={OLD_EC_SINK}")) {
             return None;
         }
-        let arg =
-            |key: &str| args.split_whitespace().find_map(|a| a.strip_prefix(&format!("{key}="))).map(str::to_string);
-        Some(EchoCancel {
-            module,
-            sink_master: arg("sink_master")?,
-            source_master: arg("source_master").unwrap_or_default(),
-        })
+        let sink_master = args.split_whitespace().find_map(|a| a.strip_prefix("sink_master="))?.to_string();
+        Some(OldEchoCancel { module, sink_master })
     })
 }
 
-pub async fn echo_cancel() -> Result<Option<EchoCancel>, String> {
-    Ok(parse_echo_cancel(&pactl(&["list", "modules", "short"]).await?))
-}
-
-/// The arguments for loading the echo canceller around these devices.
-///
-/// Noise suppression is turned off: tested on PipeWire 1.0, it took the
-/// speaker's voice down a further 10 dB whenever music played as well, and
-/// Hikari levels its own recordings anyway. The music itself is removed
-/// either way.
-pub fn echo_cancel_args(sink_master: &str, source_master: &str, sink_label: &str) -> Vec<String> {
-    let quote = |s: &str| s.replace(['"', '\''], "");
-    vec![
-        "module-echo-cancel".into(),
-        "aec_method=webrtc".into(),
-        "aec_args='webrtc.noise_suppression=false'".into(),
-        format!("sink_master={sink_master}"),
-        format!("source_master={source_master}"),
-        format!("sink_name={EC_SINK}"),
-        format!("source_name={EC_SOURCE}"),
-        format!("sink_properties='device.description=\"{} (Hikari echo cancel)\"'", quote(sink_label)),
-        "source_properties='device.description=\"Microphone for Hikari (echo cancelled)\"'".into(),
-    ]
-}
-
-pub async fn load_echo_cancel(sink_master: &str, source_master: &str, sink_label: &str) -> Result<u32, String> {
-    let args = echo_cancel_args(sink_master, source_master, sink_label);
-    let mut all = vec!["load-module"];
-    all.extend(args.iter().map(String::as_str));
-    pactl(&all).await?.trim().parse().map_err(|_| "the echo canceller didn't load".to_string())
-}
-
-pub async fn unload_module(index: u32) -> Result<(), String> {
-    pactl(&["unload-module", &index.to_string()]).await.map(drop)
+/// Take it away, putting the output it wrapped back as the default.
+pub async fn remove_old_echo_cancel() {
+    let Ok(Some(ec)) = pactl(&["list", "modules", "short"]).await.map(|s| parse_old_echo_cancel(&s)) else { return };
+    if default_sink().await.is_ok_and(|d| d == OLD_EC_SINK) {
+        let _ = set_default_sink(&ec.sink_master).await;
+    }
+    match pactl(&["unload-module", &ec.module.to_string()]).await {
+        Ok(_) => {
+            tracing::info!("removed the echo canceller an earlier version left; output back on {}", ec.sink_master)
+        }
+        Err(e) => tracing::warn!("couldn't remove an old echo canceller: {e}"),
+    }
 }
 
 #[cfg(test)]
@@ -259,22 +225,14 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_echo_canceller() {
+    fn finds_an_old_echo_canceller() {
         let short = "536870913\tmodule-null-sink\tsink_name=speakers\n\
                      536870915\tmodule-echo-cancel\taec_method=webrtc aec_args='webrtc.noise_suppression=false' sink_master=alsa_output.pci source_master=alsa_input.pci sink_name=hikari_ec_sink source_name=hikari_ec_source\n";
         assert_eq!(
-            parse_echo_cancel(short),
-            Some(EchoCancel {
-                module: 536870915,
-                sink_master: "alsa_output.pci".into(),
-                source_master: "alsa_input.pci".into()
-            })
+            parse_old_echo_cancel(short),
+            Some(OldEchoCancel { module: 536870915, sink_master: "alsa_output.pci".into() })
         );
-        assert_eq!(parse_echo_cancel("1\tmodule-echo-cancel\tsink_name=other sink_master=x\n"), None);
-        let args = echo_cancel_args("out", "in", "Speakers \"A\"");
-        assert!(
-            args.contains(&"sink_properties='device.description=\"Speakers A (Hikari echo cancel)\"'".to_string()),
-            "{args:?}"
-        );
+        // Someone else's is left alone.
+        assert_eq!(parse_old_echo_cancel("1\tmodule-echo-cancel\tsink_name=other sink_master=x\n"), None);
     }
 }

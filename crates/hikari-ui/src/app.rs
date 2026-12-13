@@ -212,7 +212,12 @@ impl App {
             // Speech has gaps between words; the made-up voice does too.
             let talking = self.voice.phase == VoicePhase::Listening && (t * 2.3).sin() > -0.3;
             let heard_voice = if talking { self.voice.level } else { 0.0 };
-            let levels = hikari_core::demo::sample_media_levels(t, m.guard, heard_voice);
+            let mut levels = hikari_core::demo::sample_media_levels(t, m.guard, heard_voice);
+            if m.ducked {
+                // Turned down while Hikari listens.
+                levels.level *= 0.35;
+                levels.bands.iter_mut().for_each(|b| *b *= 0.5);
+            }
             self.media.set_levels(&levels, Instant::now());
         }
     }

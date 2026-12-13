@@ -130,7 +130,7 @@ packages = { apt = ["libespeak-ng1"], dnf = ["espeak-ng"], pacman = ["espeak-ng"
 [[dep]]
 id = "pactl"
 name = "pactl"
-purpose = "Turning music down while Hikari listens, and echo cancellation (`hikari echo-cancel`)"
+purpose = "Turning music down while Hikari listens"
 level = "recommended"
 check = { bins = ["pactl"] }
 packages = { apt = ["pulseaudio-utils"], dnf = ["pulseaudio-utils"], pacman = ["libpulse"], zypper = ["pulseaudio-utils"], apk = ["pulseaudio-utils"], emerge = ["media-libs/libpulse"], nix = ["pulseaudio"] }

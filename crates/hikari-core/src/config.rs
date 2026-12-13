@@ -146,11 +146,9 @@ pub struct VoiceConfig {
     pub unload_after_s: u32,
     /// Threads for the speech models (0 picks for this CPU).
     pub threads: u32,
-    /// Remove what the speakers play from what Hikari hears, using the sound
-    /// server's own echo canceller. `hikari echo-cancel on` sets this.
-    pub echo_cancel: bool,
     /// While Hikari listens or answers, music on the speakers is turned down
-    /// to this share of its volume: 0.2 is a fifth, 1 leaves it alone, 0 pauses it.
+    /// to this share of its volume (the mixer's scale, where 0.1 is nearly
+    /// silent): 1 leaves it alone, 0 pauses it.
     pub duck_music: f32,
     /// The wake word's sensitivity while music plays on the speakers, lower
     /// than usual so a lyric is less likely to wake Hikari.
@@ -174,8 +172,7 @@ impl Default for VoiceConfig {
             answer_window_s: 6.0,
             unload_after_s: 300,
             threads: 0,
-            echo_cancel: false,
-            duck_music: 0.2,
+            duck_music: 0.1,
             music_wake_sensitivity: 0.45,
         }
     }
@@ -189,6 +186,9 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
+/// Settings earlier versions had, ignored without a warning.
+const RETIRED: &[&str] = &["voice.echo_cancel"];
+
 impl Config {
     /// Parse config text. Never fails: problems become warnings.
     pub fn parse(text: &str) -> Loaded {
@@ -199,8 +199,12 @@ impl Config {
         match layered::apply(&Config::default(), &table) {
             Ok(l) => {
                 let mut config = l.value;
-                let mut warnings: Vec<String> =
-                    l.unknown.iter().map(|k| format!("hikari.toml: unknown setting `{k}` was ignored")).collect();
+                let mut warnings: Vec<String> = l
+                    .unknown
+                    .iter()
+                    .filter(|k| !RETIRED.contains(&k.as_str()))
+                    .map(|k| format!("hikari.toml: unknown setting `{k}` was ignored"))
+                    .collect();
                 warnings.extend(config.sanitize());
                 Loaded { config, warnings }
             }
@@ -319,6 +323,12 @@ mod tests {
         assert_eq!(l.config.ui.opacity, None);
         assert_eq!(l.warnings.len(), 3, "{:?}", l.warnings);
         assert!(l.warnings[0].contains("ui.them"));
+    }
+
+    #[test]
+    fn retired_settings_are_ignored_quietly() {
+        let l = Config::parse("[voice]\necho_cancel = true\n");
+        assert!(l.warnings.is_empty(), "{:?}", l.warnings);
     }
 
     #[test]

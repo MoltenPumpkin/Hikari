@@ -47,9 +47,9 @@ struct Args {
     /// Preview: show an identify card or a toast instead.
     #[arg(long, requires = "preview", value_parser = ["identify", "toast"])]
     overlay: Option<String>,
-    /// Preview: a sample song in the now-playing panel, kept out by
-    /// echo-cancel, wake-word, headphones or off.
-    #[arg(long, requires = "preview", value_parser = ["echo-cancel", "wake-word", "headphones", "off"])]
+    /// Preview: a sample song in the now-playing panel, on the speakers
+    /// (wake-word), with Hikari listening (listening), or on headphones.
+    #[arg(long, requires = "preview", value_parser = ["wake-word", "listening", "headphones", "off"])]
     music: Option<String>,
     /// Preview: save a PNG of the window, then exit.
     #[arg(long, requires = "preview", value_name = "FILE")]
@@ -168,12 +168,13 @@ fn main() -> anyhow::Result<()> {
                 transcript: if args.conversation { hikari_core::demo::sample_transcript() } else { Vec::new() },
                 live: args.conversation.then(hikari_core::demo::sample_live),
                 media: args.music.as_deref().map(|g| {
-                    hikari_core::demo::sample_media(match g {
-                        "echo-cancel" => MusicGuard::EchoCancel,
-                        "wake-word" => MusicGuard::WakeWordOnly,
+                    let mut m = hikari_core::demo::sample_media(match g {
+                        "wake-word" | "listening" => MusicGuard::WakeWordOnly,
                         "headphones" => MusicGuard::Headphones,
                         _ => MusicGuard::Off,
-                    })
+                    });
+                    m.ducked = g == "listening";
+                    m
                 }),
             }),
         }

@@ -9,7 +9,7 @@
 //! - When Hikari listens or answers, the music is turned down and then back up.
 //! - The now-playing panel and its levels go to the shell.
 
-use crate::sound_server::{self, EC_SINK};
+use crate::sound_server;
 use crate::state::Daemon;
 use hikari_core::ipc::{Media, MediaLevels, MusicGuard, ToShell};
 use std::sync::Arc;
@@ -70,12 +70,11 @@ impl Loudness {
 }
 
 /// How to guard against music, given what is known.
-pub fn guard(music: bool, headphones: bool, echo_cancel: bool) -> MusicGuard {
-    match (music, headphones, echo_cancel) {
-        (false, ..) => MusicGuard::Off,
-        (true, true, _) => MusicGuard::Headphones,
-        (true, false, true) => MusicGuard::EchoCancel,
-        (true, false, false) => MusicGuard::WakeWordOnly,
+pub fn guard(music: bool, headphones: bool) -> MusicGuard {
+    match (music, headphones) {
+        (false, _) => MusicGuard::Off,
+        (true, true) => MusicGuard::Headphones,
+        (true, false) => MusicGuard::WakeWordOnly,
     }
 }
 
@@ -107,10 +106,6 @@ pub struct MusicState {
     pub players_playing: bool,
     pub speakers: Loudness,
     pub headphones: bool,
-    /// The echo canceller is loaded and Hikari listens through it.
-    pub echo_cancel: bool,
-    /// The cleaned microphone the echo canceller gives, while it is on.
-    pub ec_mic: Option<String>,
     pub guard: MusicGuard,
     pub ducked: Option<Ducked>,
     pub duck_since: Option<Instant>,
@@ -137,15 +132,10 @@ fn now_ms() -> u64 {
 }
 
 impl Daemon {
-    /// Music on the speakers stops open listening, unless echo cancellation
-    /// takes it out.
-    pub fn music_blocks_open_listening(&self) -> bool {
-        self.lock().music.guard == MusicGuard::WakeWordOnly
-    }
-
-    /// Music plays where the microphone can hear it.
+    /// Music plays where the microphone can hear it: only requests that
+    /// start with "Hikari" count.
     pub fn music_on_speakers(&self) -> bool {
-        matches!(self.lock().music.guard, MusicGuard::WakeWordOnly | MusicGuard::EchoCancel)
+        self.lock().music.guard == MusicGuard::WakeWordOnly
     }
 
     /// Once a second: what the players are doing, and act on it.
@@ -228,11 +218,10 @@ impl Daemon {
             let (normal, strict) = (inner.config.voice.wake_sensitivity, inner.config.voice.music_wake_sensitivity);
             let m = &mut inner.music;
             let music = m.music(now);
-            let new = guard(music, m.headphones, m.echo_cancel);
+            let new = guard(music, m.headphones);
             let changed = new != m.guard;
             m.guard = new;
-            let want_wake =
-                if matches!(new, MusicGuard::WakeWordOnly | MusicGuard::EchoCancel) { strict } else { normal };
+            let want_wake = if new == MusicGuard::WakeWordOnly { strict } else { normal };
             let wake = (m.wake_sent != Some(want_wake)).then(|| {
                 m.wake_sent = Some(want_wake);
                 want_wake
@@ -288,7 +277,7 @@ impl Daemon {
     pub fn duck(self: &Arc<Self>) {
         let (share, r#gen) = {
             let mut inner = self.lock();
-            if !matches!(inner.music.guard, MusicGuard::WakeWordOnly | MusicGuard::EchoCancel) {
+            if inner.music.guard != MusicGuard::WakeWordOnly {
                 return;
             }
             inner.music.duck_gen += 1;
@@ -410,12 +399,7 @@ async fn duck_streams(share: f32) -> Option<Ducked> {
 
 /// Whether the output in use is headphones; `None` when it can't be told.
 async fn output_is_headphones() -> Option<bool> {
-    let default = sound_server::default_sink().await.ok()?;
-    let name = if default == EC_SINK {
-        sound_server::echo_cancel().await.ok().flatten().map(|e| e.sink_master).unwrap_or(default)
-    } else {
-        default
-    };
+    let name = sound_server::default_sink().await.ok()?;
     let sinks = sound_server::sinks().await.ok()?;
     sinks.iter().find(|s| s.name == name).map(|s| s.headphones)
 }
@@ -424,26 +408,19 @@ pub fn describe(g: MusicGuard) -> &'static str {
     match g {
         MusicGuard::Off => "nothing playing on the speakers",
         MusicGuard::Headphones => "playing on headphones",
-        MusicGuard::EchoCancel => "playing on the speakers; echo cancellation removes it",
         MusicGuard::WakeWordOnly => "playing on the speakers; say \"Hikari\" first",
     }
 }
 
 /// One line for `hikari status`.
-pub fn status(m: &MusicState, echo_wanted: bool) -> String {
-    let playing = match &m.media {
+pub fn status(m: &MusicState) -> String {
+    match &m.media {
         Some(media) if media.playing && !media.title.is_empty() => {
             let by = media.artist.as_ref().map(|a| format!(" by {a}")).unwrap_or_default();
             format!("\"{}\"{by}, {}", media.title, describe(m.guard))
         }
         _ => describe(m.guard).to_string(),
-    };
-    let echo = match (echo_wanted, m.echo_cancel) {
-        (_, true) => "echo cancellation on",
-        (true, false) => "echo cancellation wanted but not running",
-        (false, false) => "echo cancellation off",
-    };
-    format!("{playing}; {echo}")
+    }
 }
 
 #[cfg(test)]
@@ -479,15 +456,15 @@ mod tests {
 
     #[test]
     fn guards() {
-        assert_eq!(guard(false, false, false), MusicGuard::Off);
-        assert_eq!(guard(true, true, true), MusicGuard::Headphones);
-        assert_eq!(guard(true, false, true), MusicGuard::EchoCancel);
-        assert_eq!(guard(true, false, false), MusicGuard::WakeWordOnly);
+        assert_eq!(guard(false, false), MusicGuard::Off);
+        assert_eq!(guard(true, true), MusicGuard::Headphones);
+        assert_eq!(guard(true, false), MusicGuard::WakeWordOnly);
     }
 
     #[test]
     fn volumes() {
         assert_eq!(scaled(&[65536, 32768], 0.2), vec![13107, 6554]);
+        assert_eq!(scaled(&[65536], 0.1), vec![6554]);
         assert!(untouched(&[13107, 6554], &[13107, 6554]));
         assert!(untouched(&[13300, 6554], &[13107, 6554]));
         assert!(!untouched(&[40000, 6554], &[13107, 6554]));

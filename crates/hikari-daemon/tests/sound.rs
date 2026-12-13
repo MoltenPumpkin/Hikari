@@ -1,4 +1,4 @@
-//! Music layers against a real sound server (PipeWire or PulseAudio).
+//! Music handling against a real sound server (PipeWire or PulseAudio).
 //!
 //! Not run by default: it changes the default output while it runs. Run it
 //! on a test sound server with
@@ -16,12 +16,12 @@ use std::time::Duration;
 /// asks the time; logs requests and the microphone it was given.
 const FAKE_WORKER: &str = r#"#!/bin/sh
 log="$(dirname "$0")/requests.log"
-echo "mic=$HIKARI_MICROPHONE" >> "$log"
 echo '{"type":"ready","microphone":"fake","speaker":"fake","wake":true,"stt":"fake","tts":"fake"}'
 (
   i=0
   while [ $i -lt 120 ]; do
     echo '{"type":"playback","level":0.6,"heard":0.04}'
+    if [ $i -eq 11 ]; then echo '{"type":"heard","text":"pause the music","answer":false,"overheard":true}'; fi
     if [ $i -eq 15 ]; then echo '{"type":"wake"}'; fi
     if [ $i -eq 22 ]; then echo '{"type":"heard","text":"what time is it","answer":false}'; fi
     i=$((i + 1))
@@ -81,7 +81,7 @@ fn tone_volume() -> Option<f32> {
 
 #[tokio::test]
 #[ignore = "changes the default output; run on a test sound server with --ignored"]
-async fn echo_cancel_and_ducking_on_a_real_sound_server() {
+async fn music_on_a_real_sound_server() {
     use std::os::unix::fs::PermissionsExt;
     let before = pactl(&["get-default-sink"]);
     assert!(!before.is_empty(), "no sound server");
@@ -98,7 +98,22 @@ async fn echo_cancel_and_ducking_on_a_real_sound_server() {
         _ => None,
     });
     std::fs::create_dir_all(paths.config_file().parent().unwrap()).unwrap();
-    std::fs::write(paths.config_file(), "[voice]\nenabled = true\necho_cancel = true\nduck_music = 0.2\n").unwrap();
+    // Settings from the version with echo cancellation still load.
+    std::fs::write(paths.config_file(), "[voice]\nenabled = true\necho_cancel = true\n").unwrap();
+
+    // An echo canceller that version left behind, as the default output.
+    let source = format!("{before}.monitor");
+    pactl(&[
+        "load-module",
+        "module-echo-cancel",
+        "aec_method=webrtc",
+        &format!("sink_master={before}"),
+        &format!("source_master={source}"),
+        "sink_name=hikari_ec_sink",
+        "source_name=hikari_ec_source",
+    ]);
+    pactl(&["set-default-sink", "hikari_ec_sink"]);
+    assert_eq!(pactl(&["get-default-sink"]), "hikari_ec_sink");
     let opts = Options {
         paths: paths.clone(),
         shell: false,
@@ -114,18 +129,16 @@ async fn echo_cancel_and_ducking_on_a_real_sound_server() {
     let log = dir.path().join("requests.log");
     let read_log = || std::fs::read_to_string(&log).unwrap_or_default();
 
-    // The echo canceller goes around the output, and the worker gets its microphone.
+    // The old echo canceller goes, and the output it wrapped is the default again.
     let mut ok = false;
     for _ in 0..100 {
-        if pactl(&["get-default-sink"]) == "hikari_ec_sink" && read_log().contains("mic=hikari_ec_source") {
+        if pactl(&["get-default-sink"]) == before && !pactl(&["list", "modules", "short"]).contains("hikari_ec_sink") {
             ok = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(ok, "default sink {}; log:\n{}", pactl(&["get-default-sink"]), read_log());
-    let modules = pactl(&["list", "modules", "short"]);
-    assert!(modules.contains(&format!("sink_master={before}")), "{modules}");
+    assert!(ok, "default sink {}", pactl(&["get-default-sink"]));
 
     // Some music, then "Hikari": it goes down while Hikari listens and answers, then back up.
     let wav = dir.path().join("tone.wav");
@@ -154,24 +167,29 @@ async fn echo_cancel_and_ducking_on_a_real_sound_server() {
         if read_log().contains(r#""type":"speak""#) {
             answered = true;
         }
-        if answered && lowest < 0.3 && last.is_some_and(|v| v > 0.95) {
+        if answered && lowest < 0.15 && last.is_some_and(|v| v > 0.95) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(answered, "{}", read_log());
-    assert!(lowest < 0.3, "never turned down (lowest {lowest})");
+    assert!(lowest < 0.15, "not turned down enough (lowest {lowest})");
     assert!(last.is_some_and(|v| v > 0.95), "never turned back up ({last:?}); log:\n{}", read_log());
 
-    // The music line in the status.
-    let Ok(Reply::Status(s)) = hikari_core::ipc::request(&paths.socket(), &Request::Status).await else { panic!() };
-    assert!(s.music.contains("echo cancellation on"), "{}", s.music);
+    // Only the request that started with "Hikari" was answered: "pause the
+    // music", heard without it, was taken for the music.
+    let speaks: Vec<String> =
+        read_log().lines().filter(|l| l.contains(r#""type":"speak""#)).map(String::from).collect();
+    assert_eq!(speaks.len(), 1, "{speaks:?}");
+    assert!(speaks[0].contains("It's"), "{speaks:?}");
 
-    // Stopping puts the output back and takes the canceller away.
+    let Ok(Reply::Status(s)) = hikari_core::ipc::request(&paths.socket(), &Request::Status).await else { panic!() };
+    assert!(s.music.contains("say \"Hikari\" first"), "{}", s.music);
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+
     let _ = hikari_core::ipc::request(&paths.socket(), &Request::Shutdown).await;
     tokio::time::timeout(Duration::from_secs(10), handle).await.unwrap().unwrap().unwrap();
     let _ = player.kill();
     let _ = player.wait();
     assert_eq!(pactl(&["get-default-sink"]), before);
-    assert!(!pactl(&["list", "modules", "short"]).contains("hikari_ec_sink"));
 }
