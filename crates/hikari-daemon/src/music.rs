@@ -92,7 +92,7 @@ pub fn guard(music: bool) -> MusicGuard {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Turned {
     pub index: u32,
-    /// The app playing it, to find the stream that replaces it.
+    /// The app playing it (`Stream::key`), to find the stream that replaces it.
     pub app: String,
     /// Its volume before.
     pub before: Vec<u32>,
@@ -100,23 +100,54 @@ pub struct Turned {
     pub set: Vec<u32>,
     /// The lowest Hikari set.
     pub low: Vec<u32>,
+    /// The levels Hikari held it at (for listening, for speaking).
+    pub rests: Vec<Vec<u32>>,
 }
 
-/// An app whose music Hikari brought back up, watched a little longer in
-/// case a new stream of it starts at the low volume the sound server
-/// remembers for it.
+/// An app whose music Hikari brought back up, watched a while longer: a
+/// player can put back a level Hikari had it at, because it remembers its
+/// own volume (Spotify does, at its next song) or because the sound server
+/// starts its next stream at the volume it remembers for the app.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Owed {
     pub app: String,
     pub before: Vec<u32>,
     pub low: Vec<u32>,
+    pub rests: Vec<Vec<u32>>,
+    /// Until then, anywhere between the lowest level and where it was counts.
+    pub any_until: Instant,
+    /// Until then, one of the levels Hikari held it at counts.
     pub until: Instant,
 }
 
-/// How long an app is watched after its music was brought back up.
-const SETTLE: Duration = Duration::from_secs(10);
-/// How long, for an app that had no stream to bring back up.
+/// How long anywhere in the range counts as left down: long enough for a
+/// player's late echo of a fade.
+const SETTLE: Duration = Duration::from_secs(6);
+/// How long one of the levels Hikari held counts.
 const OWED_FOR: Duration = Duration::from_secs(15 * 60);
+/// When to look again after bringing the music back up.
+const FOLLOW_UP_MS: [u64; 4] = [400, 1200, 2500, 5000];
+/// How close to a level Hikari held counts as that level (2.5% of full).
+const NEAR: u32 = 1638;
+
+fn peak(v: &[u32]) -> u32 {
+    v.iter().copied().max().unwrap_or(0)
+}
+
+fn percent(v: &[u32]) -> u32 {
+    (peak(v) as f32 / 655.36).round() as u32
+}
+
+/// Whether a stream of an app Hikari brought back up is down where Hikari
+/// had it: anywhere in the range shortly after, and later only at one of the
+/// levels Hikari held it at, so a volume you choose yourself is left alone.
+pub fn left_down(now: &[u32], o: &Owed, at: Instant) -> bool {
+    let n = peak(now);
+    if n + 1311 >= peak(&o.before) {
+        return false;
+    }
+    (at < o.any_until && in_band(now, &o.before, &o.low)) || o.rests.iter().any(|r| peak(r).abs_diff(n) <= NEAR)
+}
 
 /// What was turned down, to put back.
 #[derive(Debug, Clone, PartialEq)]
@@ -493,6 +524,15 @@ impl Daemon {
             Some(Ducked::Volumes(list)) => {
                 let now = sound_server::streams().await.unwrap_or_default();
                 let found = still_down(&list, &now);
+                for (t, s) in &found {
+                    tracing::info!(
+                        "music back up: {} (stream {}) {}% to {}%",
+                        t.app,
+                        s.index,
+                        percent(&s.volume),
+                        percent(&t.before)
+                    );
+                }
                 let moves: Vec<_> =
                     found.iter().map(|(t, s)| (s.index, s.volume.clone(), fit(&t.before, s.volume.len()))).collect();
                 let (reached, cut_short) = fade(&moves, over, wanted).await;
@@ -507,6 +547,7 @@ impl Daemon {
                                 index: s.index,
                                 app: t.app.clone(),
                                 low: fit(&t.low, s.volume.len()),
+                                rests: t.rests.clone(),
                                 before,
                                 set,
                             })
@@ -517,28 +558,38 @@ impl Daemon {
                     }
                     return;
                 }
-                // Keep an eye out for a stream that starts low afterwards.
+                // Keep an eye out for the music going back down afterwards.
                 let at = Instant::now();
-                let mut inner = self.lock();
-                for t in &list {
-                    let restored = found.iter().any(|(f, _)| f.app == t.app);
-                    let until = at + if restored { SETTLE } else { OWED_FOR };
-                    inner.music.owed.retain(|o| o.app != t.app);
-                    inner.music.owed.push(Owed {
-                        app: t.app.clone(),
-                        before: t.before.clone(),
-                        low: t.low.clone(),
-                        until,
-                    });
+                {
+                    let mut inner = self.lock();
+                    for t in &list {
+                        inner.music.owed.retain(|o| o.app != t.app);
+                        inner.music.owed.push(Owed {
+                            app: t.app.clone(),
+                            before: t.before.clone(),
+                            low: t.low.clone(),
+                            rests: t.rests.clone(),
+                            any_until: at + SETTLE,
+                            until: at + OWED_FOR,
+                        });
+                    }
                 }
+                let me = self.clone();
+                tokio::spawn(async move {
+                    let start = tokio::time::Instant::now();
+                    for ms in FOLLOW_UP_MS {
+                        tokio::time::sleep_until(start + Duration::from_millis(ms)).await;
+                        me.settle_owed().await;
+                    }
+                });
             }
             Some(Ducked::Paused(names)) => self.talk.commands.resume_players(&names).await,
             None => {}
         }
     }
 
-    /// Put right a stream that started at the low volume Hikari left for its
-    /// app, while nothing is turned down.
+    /// Put right a stream of an app Hikari brought back up that is down
+    /// where Hikari had it again, while nothing is turned down.
     pub async fn settle_owed(self: &Arc<Self>) {
         let at = Instant::now();
         let owed = {
@@ -552,20 +603,20 @@ impl Daemon {
         // Not while the music is being moved.
         let Ok(_one) = DUCKING.try_lock() else { return };
         let Ok(now) = sound_server::streams().await else { return };
-        let mut fixed = Vec::new();
         for o in &owed {
-            for s in now.iter().filter(|s| s.app == o.app && in_band(&s.volume, &o.before, &o.low)) {
+            for s in now.iter().filter(|s| s.key() == o.app && left_down(&s.volume, o, at)) {
                 let to = fit(&o.before, s.volume.len());
-                tracing::info!("{} started low, as Hikari had left it: back up", s.app);
-                match sound_server::set_volume(s.index, &to).await {
-                    Ok(()) => fixed.push(o.app.clone()),
-                    Err(e) => tracing::debug!("couldn't put {} back up: {e}", s.app),
+                tracing::info!(
+                    "{} (stream {}) went back to {}%, where Hikari had it: putting it back to {}%",
+                    o.app,
+                    s.index,
+                    percent(&s.volume),
+                    percent(&to)
+                );
+                if let Err(e) = sound_server::set_volume(s.index, &to).await {
+                    tracing::debug!("couldn't put {} back up: {e}", o.app);
                 }
             }
-        }
-        if !fixed.is_empty() {
-            // The sound server remembers the right volume for it again.
-            self.lock().music.owed.retain(|o| !fixed.contains(&o.app));
         }
     }
 }
@@ -644,7 +695,7 @@ async fn restep(list: Vec<Turned>, share: f32, over: Duration, wanted: u64) -> V
             scaled(&t.before, share) != t.set
                 && now.iter().any(|s| {
                     s.index == t.index
-                        && s.app == t.app
+                        && s.key() == t.app
                         && (untouched(&s.volume, &t.set) || in_band(&s.volume, &t.before, &t.low))
                 })
         })
@@ -663,7 +714,11 @@ async fn restep(list: Vec<Turned>, share: f32, over: Duration, wanted: u64) -> V
             let want = scaled(&t.before, share);
             let low = t.low.iter().zip(&want).map(|(a, b)| (*a).min(*b)).collect();
             let set = if moved { reached.pop().flatten().unwrap_or(t.set) } else { t.set };
-            Turned { set, low, ..t }
+            let mut rests = t.rests;
+            if !rests.contains(&want) {
+                rests.push(want);
+            }
+            Turned { set, low, rests, ..t }
         })
         .collect()
 }
@@ -679,16 +734,25 @@ async fn duck_streams(share: f32, over: Duration, wanted: u64, owed: &[Owed]) ->
             return None;
         }
     };
+    let at = Instant::now();
     let turned: Vec<Turned> = streams
         .into_iter()
         .filter(|s| !s.corked && !s.volume.is_empty())
         .map(|s| {
+            let app = s.key();
             let before = owed
                 .iter()
-                .find(|o| o.app == s.app && in_band(&s.volume, &o.before, &o.low))
+                .find(|o| o.app == app && left_down(&s.volume, o, at))
                 .map_or_else(|| s.volume.clone(), |o| fit(&o.before, s.volume.len()));
             let to = scaled(&before, share);
-            Turned { index: s.index, app: s.app, low: to.clone(), before, set: s.volume }
+            tracing::info!(
+                "music down: {app} (stream {}) {}% to {}% (it was {}%)",
+                s.index,
+                percent(&s.volume),
+                percent(&to),
+                percent(&before)
+            );
+            Turned { index: s.index, app, low: to.clone(), rests: vec![to], before, set: s.volume }
         })
         .collect();
     let moves: Vec<_> = turned.iter().map(|t| (t.index, t.set.clone(), t.low.clone())).collect();
@@ -718,7 +782,7 @@ pub fn still_down<'a>(
             let own = s.index == t.index;
             // Another turned-down stream's own stream is that one's to put back.
             let replacement = !list.iter().any(|o| o.index == s.index);
-            if s.app == t.app
+            if s.key() == t.app
                 && (own || replacement)
                 && !out.iter().any(|(_, o)| o.index == s.index)
                 && (untouched(&s.volume, &t.set) || in_band(&s.volume, &t.before, &t.low))
@@ -860,7 +924,7 @@ mod tests {
     }
 
     fn stream(index: u32, app: &str, volume: &[u32]) -> sound_server::Stream {
-        sound_server::Stream { index, app: app.into(), corked: false, volume: volume.to_vec() }
+        sound_server::Stream { index, app: app.into(), binary: String::new(), corked: false, volume: volume.to_vec() }
     }
 
     #[test]
@@ -883,11 +947,13 @@ mod tests {
             before: vec![65536, 65536],
             set: vec![26214, 26214],
             low: vec![26214, 26214],
+            rests: vec![vec![26214, 26214]],
         };
-        let list = [t(10, "spotify"), t(11, "Firefox")];
+        let list = [t(10, "spotify"), t(11, "firefox")];
         let now = [
-            // Spotify's next song: a new stream, started at the low volume.
-            stream(14, "spotify", &[26214, 26214]),
+            // Spotify's next song: a new stream, started at the low volume
+            // (its name spelled differently makes no difference).
+            stream(14, "Spotify", &[26214, 26214]),
             // Firefox's own stream, which someone turned right up meanwhile.
             stream(11, "Firefox", &[65536, 65536]),
             // Something else that was never turned down.
@@ -897,6 +963,30 @@ mod tests {
         assert_eq!(found, [(10, 14)]);
         assert_eq!(fit(&[30000, 40000], 1), vec![40000]);
         assert_eq!(fit(&[30000], 2), vec![30000, 30000]);
+    }
+
+    #[test]
+    fn what_counts_as_left_down_later() {
+        let t0 = Instant::now();
+        let o = Owed {
+            app: "spotify".into(),
+            before: vec![65536, 65536],
+            low: vec![26214, 26214],
+            rests: vec![vec![26214, 26214], vec![39322, 39322]],
+            any_until: t0 + SETTLE,
+            until: t0 + OWED_FOR,
+        };
+        let soon = t0 + Duration::from_secs(2);
+        let later = t0 + Duration::from_secs(120);
+        // Just after: anywhere in the range (a player's late echo of the fade).
+        assert!(left_down(&[50000, 50000], &o, soon));
+        assert!(left_down(&[26214, 26214], &o, soon));
+        // Later: only where Hikari held it, give or take a little.
+        assert!(left_down(&[26800, 26800], &o, later), "listening level, as Spotify put it back");
+        assert!(left_down(&[39000, 39000], &o, later), "speaking level");
+        assert!(!left_down(&[50000, 50000], &o, later), "a volume you chose yourself");
+        assert!(!left_down(&[65536, 65536], &o, soon), "already up");
+        assert!(!left_down(&[10000, 10000], &o, soon), "turned right down by you");
     }
 
     #[test]

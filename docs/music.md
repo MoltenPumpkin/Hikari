@@ -39,9 +39,12 @@ keeps the gate open for your answer. Hikari only turns
 down the streams playing at that moment and only puts back a volume nobody has
 changed meanwhile. A player that starts a new stream while the music is down
 (Spotify does at each song) gets it at the low volume the sound server
-remembers for that app, so Hikari brings that one back up too, and if the
-player had no stream at all just then, it puts the next one right as it
-starts; if there's no mixer it pauses the players instead and
+remembers for that app, so Hikari brings that one back up too. Some players
+also remember their own volume and put it back later (Spotify keeps its
+slider in step with its stream, and can restore it at the next song), so for
+fifteen minutes afterwards, a stream of that app found at one of the levels
+Hikari held it at is put back where it was; a volume you set yourself is left
+alone. The log (`~/.local/state/hikari/`) records each step; if there's no mixer it pauses the players instead and
 resumes them afterwards. It never leaves the music down for more than a minute.
 
 `duck_music` is on the mixer's scale, which is steeper than it looks: each

@@ -59,9 +59,9 @@ duck_music = 0.4          # music volume while Hikari listens (mixer scale: 0.5 
 duck_music_speaking = 0.6 # music volume while Hikari speaks; back to normal as soon as it finishes
 duck_fade_ms = 400        # each change of the music's volume fades over this long; 0: at once
 music_wake_sensitivity = 0.45 # the wake word while music plays on the speakers
-double_clap = true        # two claps wake Hikari, like saying its name (HUD hidden)
 double_clap_visible = "play Should I Stay or Should I Go - Remastered by The Clash"
-                          # what two claps do with the HUD showing; "" for nothing
+                          # what two claps do with the HUD showing; "" turns claps off
+                          # (with the HUD hidden, claps do nothing)
 clap_sensitivity = 0.6    # 0 to 1: higher hears softer claps and claps over more noise
 
 [spotify]

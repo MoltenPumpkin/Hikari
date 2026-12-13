@@ -88,8 +88,7 @@ Say **"Hikari"**, pause for the orb to light up, then ask:
 > Hikari, show me the periodic table. (Then: "go back".)
 > Hikari, minimize.
 
-While the HUD is on screen you can leave out "Hikari" and just ask. Two
-claps do the same as saying "Hikari" while the HUD is hidden. To ask by
+While the HUD is on screen you can leave out "Hikari" and just ask. To ask by
 typing, use `hikari say what time is it`. `hikari commands` lists every
 command with example phrases, and [Talk to Hikari](#talk-to-hikari) has the
 rest.
@@ -151,7 +150,7 @@ also add your own voice commands
 |---|---|
 | Nothing happens when you say "Hikari" | `hikari voice --mic` to see whether it hears you; pick the right microphone (step 4); raise `wake_sensitivity` to 0.75 |
 | It wakes when nobody said "Hikari" | Lower `wake_sensitivity` to 0.55 |
-| Two claps do nothing | Clap sharply with a moment of quiet before and after; raise `clap_sensitivity` to 0.8 |
+| Two claps do nothing | They only work with the HUD on screen; clap sharply with a moment of quiet before and after; raise `clap_sensitivity` to 0.8 |
 | It answers lyrics or the TV | With music on, only requests that start with "Hikari" count; for other noise, set `listen_while_visible = false` under `[voice]` |
 | The music is too quiet or too loud while it listens | `duck_music`, and `duck_music_speaking` for while it talks |
 | "There's nowhere to play it" | Open Spotify on this computer or your phone, then ask again |
@@ -299,10 +298,10 @@ shown in the transcript and otherwise left alone. Hiding the HUD goes back to
 waiting for "Hikari" (set `voice.listen_while_visible = false` to always need
 it), and so does locking the screen: while it is locked, only "Hikari" is heard.
 
-**Two claps** work like saying "Hikari" while the HUD is hidden. With the HUD
-on screen they play "Should I Stay or Should I Go" by The Clash on Spotify;
-`voice.double_clap_visible` changes that to any request, and
-`voice.double_clap = false` turns clapping off. A clap is told from talking,
+**Two claps** with the HUD on screen play "Should I Stay or Should I Go" by
+The Clash on Spotify; with it hidden they do nothing.
+`voice.double_clap_visible` changes the song to any request, and setting it to
+`""` turns clapping off. A clap is told from talking,
 typing and music by how suddenly it starts, how bright it sounds and how fast
 it dies away, and two only count with a moment of quiet before and after;
 `voice.clap_sensitivity` (0.6) makes it hear softer claps, or fewer.

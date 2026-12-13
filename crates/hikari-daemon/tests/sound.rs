@@ -315,6 +315,18 @@ async fn a_player_that_replaces_its_stream_is_not_left_turned_down() {
     let up = tone_until(6.0, |v| v > 0.97).await;
     assert!(up.is_some_and(|v| v > 0.97), "left turned down: {up:?}");
 
+    // The player then puts back the volume it remembers, the one Hikari had
+    // it at (Spotify can, at its next song): Hikari puts it right again.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let v: Value = serde_json::from_str(&pactl(&["-f", "json", "list", "sink-inputs"])).unwrap();
+    let index =
+        v.as_array().unwrap().iter().find(|s| s["properties"]["application.name"] == "paplay").unwrap()["index"]
+            .to_string();
+    pactl(&["set-sink-input-volume", &index, "40%"]);
+    assert!(tone_until(0.5, |v| v < 0.45).await.is_some_and(|v| v < 0.45));
+    let up = tone_until(3.0, |v| v > 0.97).await;
+    assert!(up.is_some_and(|v| v > 0.97), "left where the player put it: {up:?}");
+
     // "Hikari" again, and the player stops while it is down: nothing to put
     // back then, but its next stream, starting low, is put right.
     let low = tone_until(8.0, |v| v < 0.45).await;

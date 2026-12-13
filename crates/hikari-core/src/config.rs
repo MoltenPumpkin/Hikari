@@ -212,8 +212,6 @@ pub struct VoiceConfig {
     /// The wake word's sensitivity while music plays on the speakers, lower
     /// than usual so a lyric is less likely to wake Hikari.
     pub music_wake_sensitivity: f32,
-    /// Two claps wake Hikari, like saying its name (while the HUD is hidden).
-    pub double_clap: bool,
     /// How readily two claps are heard, 0 to 1: higher hears softer claps
     /// and claps over more noise, but may take a sharp knock for one.
     pub clap_sensitivity: f32,
@@ -244,7 +242,6 @@ impl Default for VoiceConfig {
             duck_music_speaking: 0.6,
             duck_fade_ms: 400,
             music_wake_sensitivity: 0.45,
-            double_clap: true,
             clap_sensitivity: 0.6,
             double_clap_visible: "play Should I Stay or Should I Go - Remastered by The Clash".into(),
         }
@@ -260,7 +257,7 @@ pub struct Loaded {
 }
 
 /// Settings earlier versions had, ignored without a warning.
-const RETIRED: &[&str] = &["voice.echo_cancel"];
+const RETIRED: &[&str] = &["voice.echo_cancel", "voice.double_clap"];
 
 impl Config {
     /// Parse config text. Never fails: problems become warnings.
@@ -421,7 +418,7 @@ mod tests {
 
     #[test]
     fn retired_settings_are_ignored_quietly() {
-        let l = Config::parse("[voice]\necho_cancel = true\n");
+        let l = Config::parse("[voice]\necho_cancel = true\ndouble_clap = true\n");
         assert!(l.warnings.is_empty(), "{:?}", l.warnings);
     }
 

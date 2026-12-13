@@ -207,8 +207,7 @@ pub fn run(cfg: VoiceConfig, dir: VoiceDir) {
     if let Ok(b) = &backend {
         spawn_playback(b.clone(), playback.clone(), in_tx.clone(), ev_tx.clone());
     }
-    let claps =
-        (listening && (cfg.double_clap || !cfg.double_clap_visible.trim().is_empty())).then_some(cfg.clap_sensitivity);
+    let claps = (listening && !cfg.double_clap_visible.trim().is_empty()).then_some(cfg.clap_sensitivity);
     let parts = Parts { events: &ev_tx, voice: voice.as_ref(), make_wake: &make_wake, playback: &playback, claps };
     main_loop(in_rx, parts, ears.as_mut(), stt.as_mut());
 }

@@ -41,6 +41,8 @@ async fn pactl_json(args: &[&str]) -> Result<Value, String> {
 pub struct Stream {
     pub index: u32,
     pub app: String,
+    /// The program playing it (`application.process.binary`), if known.
+    pub binary: String,
     pub corked: bool,
     /// Raw volume per channel (65536 is 100%).
     pub volume: Vec<u32>,
@@ -65,14 +67,24 @@ pub fn parse_streams(v: &Value) -> Vec<Stream> {
                 .as_object()
                 .map(|o| o.values().filter_map(|c| c["value"].as_u64().map(|v| v as u32)).collect())
                 .unwrap_or_default();
+            let binary = props["application.process.binary"].as_str().unwrap_or("").to_string();
             Some(Stream {
                 index: s["index"].as_u64()? as u32,
                 app,
+                binary,
                 corked: s["corked"].as_bool().unwrap_or(false),
                 volume,
             })
         })
         .collect()
+}
+
+impl Stream {
+    /// Which app it is, the same for every stream the app opens: its program
+    /// if known, else its name, ignoring case.
+    pub fn key(&self) -> String {
+        if self.binary.is_empty() { self.app.to_lowercase() } else { self.binary.to_lowercase() }
+    }
 }
 
 pub async fn streams() -> Result<Vec<Stream>, String> {
@@ -148,7 +160,8 @@ mod tests {
     #[test]
     fn streams_leave_out_hikari_and_internal_ones() {
         let v = json!([
-            { "index": 7, "corked": false, "properties": { "application.name": "Spotify" },
+            { "index": 7, "corked": false,
+              "properties": { "application.name": "Spotify", "application.process.binary": "spotify" },
               "volume": { "front-left": { "value": 65536 }, "front-right": { "value": 52429 } } },
             { "index": 8, "corked": false, "properties": { "application.name": "Hikari" }, "volume": {} },
             { "index": 9, "corked": false, "properties": { "node.name": "echo-cancel-playback-12" }, "volume": {} },
@@ -157,8 +170,19 @@ mod tests {
         ]);
         let s = parse_streams(&v);
         assert_eq!(s.len(), 2);
-        assert_eq!(s[0], Stream { index: 7, app: "Spotify".into(), corked: false, volume: vec![65536, 52429] });
+        assert_eq!(
+            s[0],
+            Stream {
+                index: 7,
+                app: "Spotify".into(),
+                binary: "spotify".into(),
+                corked: false,
+                volume: vec![65536, 52429]
+            }
+        );
+        assert_eq!(s[0].key(), "spotify");
         assert!(s[1].corked);
+        assert_eq!(s[1].key(), "firefox");
     }
 
     #[test]

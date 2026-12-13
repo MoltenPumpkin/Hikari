@@ -561,8 +561,8 @@ impl Conversation {
         }
     }
 
-    /// Two claps: with the HUD hidden, the same as saying "Hikari"; with it
-    /// showing, the request set in `voice.double_clap_visible`.
+    /// Two claps, with the HUD showing: the request set in
+    /// `voice.double_clap_visible`. With it hidden they do nothing.
     async fn on_claps(self: &Arc<Self>, daemon: &Arc<Daemon>) {
         let (visible, locked, booting, phase, voice) = {
             let i = daemon.lock();
@@ -572,7 +572,11 @@ impl Conversation {
             tracing::debug!("two claps ignored: Hikari is busy or the screen is locked");
             return;
         }
-        if visible {
+        if !visible {
+            tracing::debug!("two claps ignored: the HUD is hidden");
+            return;
+        }
+        {
             let request = voice.double_clap_visible.trim().to_string();
             if request.is_empty() {
                 return;
@@ -584,16 +588,6 @@ impl Conversation {
             daemon.push_transcript(true, Speaker::Hikari, "Two claps");
             let answer = self.respond(daemon, &request, Source::Voice).await;
             self.deliver(daemon, &answer, Source::Voice);
-        } else if voice.double_clap {
-            tracing::info!("two claps: listening");
-            let seconds = voice.max_request_s.min(8.0);
-            if self.voice.send(hikari_audio::Request::Listen { seconds }) {
-                self.ringing.store(false, Ordering::SeqCst);
-                daemon.duck();
-                daemon.set_visible(true);
-                daemon.set_caption(None);
-                daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() });
-            }
         }
     }
 
