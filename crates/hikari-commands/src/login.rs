@@ -69,6 +69,43 @@ pub async fn lock(buses: &Buses, desktop: Option<&str>) -> Result<(), String> {
     bus::call(conn, LOGIN1, &path, "org.freedesktop.login1.Session", "Lock", &()).await.map(drop)
 }
 
+/// Screen savers that say over D-Bus whether they are up: (name, path).
+const SAVERS: &[(&str, &str)] = &[
+    ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver"),
+    ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+    ("org.mate.ScreenSaver", "/org/mate/ScreenSaver"),
+    ("org.freedesktop.ScreenSaver", "/ScreenSaver"),
+];
+
+/// Whether the screen is locked (or the screen saver is up): any running
+/// screen saver that says so, or logind's LockedHint. `None` when nothing
+/// could be asked. Only screen savers already running are asked, so none is
+/// started by asking.
+pub async fn locked(buses: &Buses) -> Option<bool> {
+    let mut known = None;
+    if let Ok(conn) = buses.session().await {
+        let running = bus::names(conn, "org.").await;
+        for (name, path) in SAVERS.iter().filter(|(n, _)| running.iter().any(|r| r == n)) {
+            if let Ok(reply) = bus::call(conn, name, path, name, "GetActive", &()).await
+                && let Ok(active) = reply.body().deserialize::<bool>()
+            {
+                if active {
+                    return Some(true);
+                }
+                known = Some(false);
+            }
+        }
+    }
+    if let Ok(path) = session_path(buses).await
+        && let Ok(conn) = buses.system().await
+        && let Some(hint) =
+            bus::property(conn, LOGIN1, &path, "org.freedesktop.login1.Session", "LockedHint", bus::as_bool).await
+    {
+        return Some(hint || known.unwrap_or(false));
+    }
+    known
+}
+
 async fn manager(buses: &Buses, method: &str) -> Result<(), String> {
     let conn = buses.system().await?;
     // `false`: do not ask for authentication interactively; logind allows

@@ -206,89 +206,262 @@ impl Widget for Header {
     }
 }
 
-/// The time in cities around the world. Setting `cities`: IANA zone names,
-/// comma-separated, e.g. `"Asia/Tokyo, Europe/Paris"`.
+/// The time in cities around the world, west to east, with where you are in
+/// the middle: each in 24-hour and 12-hour time. Setting `cities`: IANA zone
+/// names, comma-separated, e.g. `"Asia/Tokyo, Europe/Paris"`.
 pub struct WorldClocks;
+
+/// A city's name and zone.
+struct City {
+    name: String,
+    zone: jiff::tz::TimeZone,
+}
+
+/// The cities to show, parsed once per setting (zone lookups are not free,
+/// and this is drawn every frame).
+fn cities(setting: Option<&str>) -> std::sync::Arc<Vec<City>> {
+    use std::sync::{Arc, Mutex};
+    /// The setting the list was made from, and the list.
+    type Cached = Option<(Option<String>, Arc<Vec<City>>)>;
+    static CACHE: Mutex<Cached> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((key, list)) = cache.as_ref()
+        && key.as_deref() == setting
+    {
+        return list.clone();
+    }
+    let named: Vec<(String, String)> = match setting {
+        Some(list) => list
+            .split(',')
+            .map(str::trim)
+            .filter(|z| !z.is_empty())
+            .map(|z| (z.rsplit('/').next().unwrap_or(z).replace('_', " "), z.to_string()))
+            .collect(),
+        None => hikari_widgets::world::CITIES.iter().map(|(n, z, _, _)| ((*n).to_string(), (*z).to_string())).collect(),
+    };
+    let list: Arc<Vec<City>> = Arc::new(
+        named
+            .into_iter()
+            .filter_map(|(name, zone)| Some(City { name, zone: jiff::tz::TimeZone::get(&zone).ok()? }))
+            .collect(),
+    );
+    *cache = Some((setting.map(str::to_string), list.clone()));
+    list
+}
+
+/// "14:05" and "2:05 PM".
+fn both_times(z: &jiff::ZonedDateTime) -> (String, String) {
+    let h12 = match z.hour() % 12 {
+        0 => 12,
+        h => h,
+    };
+    (
+        format!("{:02}:{:02}", z.hour(), z.minute()),
+        format!("{h12}:{:02} {}", z.minute(), if z.hour() < 12 { "AM" } else { "PM" }),
+    )
+}
+
+/// "+5H", "−3.5H" or "LOCAL" from you.
+fn offset_from(diff_s: i32) -> String {
+    let h = diff_s as f32 / 3600.0;
+    if diff_s == 0 {
+        "SAME TIME".into()
+    } else if h.fract() == 0.0 {
+        format!("{h:+.0}H")
+    } else {
+        format!("{h:+.1}H")
+    }
+    .replace('-', "−")
+}
+
+/// "UTC−5" or "UTC+5:30".
+fn utc(offset_s: i32) -> String {
+    let sign = if offset_s < 0 { '−' } else { '+' };
+    let (h, m) = (offset_s.unsigned_abs() / 3600, offset_s.unsigned_abs() % 3600 / 60);
+    if m == 0 { format!("UTC{sign}{h}") } else { format!("UTC{sign}{h}:{m:02}") }
+}
+
 impl Widget for WorldClocks {
     fn name(&self) -> &'static str {
         "world-clocks"
     }
     fn draw(&self, f: &mut Frame, cx: &Cx<'_, '_>, r: Rectangle) {
+        use iced::widget::canvas::Stroke;
         let (c, u) = (cx.c(), cx.u);
-        let cities: Vec<(String, String)> = match cx.setting("cities") {
-            Some(list) => list
-                .split(',')
-                .map(str::trim)
-                .filter(|z| !z.is_empty())
-                .map(|z| (z.rsplit('/').next().unwrap_or(z).replace('_', " "), z.to_string()))
-                .collect(),
-            None => {
-                hikari_widgets::world::CITIES.iter().map(|(n, z, _, _)| ((*n).to_string(), (*z).to_string())).collect()
-            }
-        };
-        let fits = ((r.width / (150.0 * u)) as usize).clamp(1, 8);
-        let shown: Vec<_> = if cities.len() > fits {
-            // Spread the choice across the list so the world is covered.
-            (0..fits).map(|i| &cities[i * cities.len() / fits]).collect()
-        } else {
-            cities.iter().collect()
-        };
-        let n = shown.len().max(1) as f32;
-        let w = r.width / n;
         let Ok(now) = jiff::Timestamp::from_second(cx.m.unix as i64) else { return };
-        let here = now.to_zoned_datetime(cx.m.zone.clone()).offset().seconds();
-        for (i, (name, zone)) in shown.iter().enumerate() {
-            let x = r.x + w * i as f32 + w / 2.0;
-            let Ok(tz) = jiff::tz::TimeZone::get(zone) else { continue };
-            let z = now.to_zoned_datetime(tz);
-            let night = !(6..18).contains(&z.hour());
-            let time = if cx.m.setup.clock.clock_24h {
-                format!("{:02}:{:02}", z.hour(), z.minute())
+        let here = now.to_zoned_datetime(cx.m.zone.clone());
+        let here_off = here.offset().seconds();
+        let all = cities(cx.setting("cities"));
+        let mut list: Vec<(&City, jiff::ZonedDateTime)> =
+            all.iter().map(|city| (city, now.to_zoned_datetime(city.zone.clone()))).collect();
+        list.sort_by_key(|(city, z)| (z.offset().seconds(), city.name.clone()));
+
+        // Where you are, in the middle; cities on either side.
+        let gap = 10.0 * u;
+        let hero_w = (r.width * 0.22).clamp(220.0 * u, 380.0 * u).min(r.width);
+        let hero = Rectangle { x: r.center_x() - hero_w / 2.0, y: r.y, width: hero_w, height: r.height };
+        let side_w = ((r.width - hero_w) / 2.0 - gap).max(0.0);
+        let rows = ((r.height + gap) / (66.0 * u + gap)).floor().max(1.0) as usize;
+        let cols = ((side_w + gap) / (150.0 * u + gap)).floor() as usize;
+        let room = cols * rows;
+        // Too many to show: spread the choice so the world stays covered.
+        let shown: Vec<&(&City, jiff::ZonedDateTime)> = if list.len() > 2 * room {
+            (0..2 * room).map(|i| &list[i * list.len() / (2 * room)]).collect()
+        } else {
+            list.iter().collect()
+        };
+        let (west, east) = shown.split_at(shown.len() / 2);
+        let card_w = if cols > 0 { (side_w + gap) / cols as f32 - gap } else { 0.0 };
+        let card_h = (r.height + gap) / rows as f32 - gap;
+        // West fills column by column towards you, east away from you, so the
+        // row of columns reads west to east.
+        let place = |side: usize, i: usize| -> Rectangle {
+            let (col, row) = (i / rows, i % rows);
+            let x = if side == 0 {
+                // The last column sits next to you.
+                let used = west.len().div_ceil(rows);
+                let col = cols.saturating_sub(used) + col;
+                r.x + col as f32 * (card_w + gap)
             } else {
-                let h = match z.hour() % 12 {
-                    0 => 12,
-                    h => h,
-                };
-                format!("{h}:{:02}{}", z.minute(), if z.hour() < 12 { "a" } else { "p" })
+                hero.x + hero.width + gap + col as f32 * (card_w + gap)
             };
-            let diff = (z.offset().seconds() - here) as f32 / 3600.0;
-            let diff = if diff == 0.0 {
-                "LOCAL".to_string()
-            } else if diff.fract() == 0.0 {
-                format!("{diff:+.0}H")
-            } else {
-                format!("{diff:+.1}H")
-            };
-            let cy = r.y + r.height * 0.5;
-            let mono = cx.mono(Weight::Light, (r.height * 0.32 / u).min(26.0), c.text, if night { 0.7 } else { 1.0 });
-            mono.draw(f, &time, Point::new(x, cy), Anchor::Center);
-            let label = cx.micro(8.5, c.secondary, 0.9);
-            draw_clipped(
-                f,
-                &label,
-                &name.to_uppercase(),
-                Point::new(x, cy - r.height * 0.3),
-                w - 10.0 * u,
-                Anchor::Center,
-            );
-            let tone = if night { c.text_dim } else { c.primary };
-            cx.micro(8.0, tone, 0.8).draw(
-                f,
-                &format!("{} · {diff}", if night { "NIGHT" } else { "DAY" }),
-                Point::new(x, cy + r.height * 0.3),
-                Anchor::Center,
-            );
-            if i > 0 {
-                let lx = r.x + w * i as f32;
+            Rectangle { x, y: r.y + row as f32 * (card_h + gap), width: card_w, height: card_h }
+        };
+
+        // The frames, as one path each.
+        let frames = Path::new(|b| {
+            for (side, group) in [west, east].iter().enumerate() {
+                for i in 0..group.len() {
+                    let p = place(side, i);
+                    b.rectangle(p.position(), p.size());
+                }
+            }
+        });
+        f.stroke(&frames, Stroke::default().with_color(color(c.secondary, 0.16 * cx.fade)).with_width(u));
+        let bracket = hud::corner_brackets(hero.position(), hero.size(), 14.0 * u, 1.0);
+        f.stroke(&bracket, Stroke::default().with_color(color(c.primary, 0.55 * cx.fade)).with_width(1.5 * u));
+        f.fill(&Path::rectangle(hero.position(), hero.size()), color(c.primary, 0.04 * cx.fade));
+
+        for (side, group) in [west, east].iter().enumerate() {
+            for (i, (city, z)) in group.iter().enumerate() {
+                let p = place(side, i);
+                let night = !(6..18).contains(&z.hour());
+                let (h24, h12) = both_times(z);
+                let pad = 9.0 * u;
+                // A bar down the left: lit by day, dim at night.
+                let tone = if night { c.text_dim } else { c.primary };
                 line(
                     f,
-                    Point::new(lx, r.y + r.height * 0.2),
-                    Point::new(lx, r.y + r.height * 0.8),
-                    c.secondary,
-                    u,
-                    0.2 * cx.fade,
+                    Point::new(p.x + 1.5 * u, p.y + 4.0 * u),
+                    Point::new(p.x + 1.5 * u, p.y + p.height - 4.0 * u),
+                    tone,
+                    2.0 * u,
+                    if night { 0.35 } else { 0.8 } * cx.fade,
+                );
+                let diff = offset_from(z.offset().seconds() - here_off);
+                let diff_label = cx.micro(7.5, tone, 0.85);
+                let diff_w = diff_label.width(&diff);
+                draw_clipped(
+                    f,
+                    &cx.micro(8.0, c.secondary, 0.95),
+                    &city.name.to_uppercase(),
+                    Point::new(p.x + pad, p.y + 12.0 * u),
+                    p.width - 2.0 * pad - diff_w - 6.0 * u,
+                    Anchor::Left,
+                );
+                diff_label.draw(f, &diff, Point::new(p.x + p.width - pad, p.y + 12.0 * u), Anchor::Right);
+                let big = (p.height * 0.34 / u).clamp(12.0, 26.0);
+                cx.mono(Weight::Light, big, c.text, if night { 0.75 } else { 1.0 }).draw(
+                    f,
+                    &h24,
+                    Point::new(p.x + pad, p.y + p.height * 0.52),
+                    Anchor::Left,
+                );
+                let small = cx.mono(Weight::Normal, (big * 0.46).max(9.0), c.text_dim, 0.9);
+                small.draw(f, &h12, Point::new(p.x + pad, p.y + p.height - 11.0 * u), Anchor::Left);
+                // The day, when it is not yours.
+                let day = match z.date().cmp(&here.date()) {
+                    std::cmp::Ordering::Greater => "TOMORROW",
+                    std::cmp::Ordering::Less => "YESTERDAY",
+                    std::cmp::Ordering::Equal if night => "NIGHT",
+                    std::cmp::Ordering::Equal => "DAY",
+                };
+                cx.micro(7.0, tone, 0.7).draw(
+                    f,
+                    day,
+                    Point::new(p.x + p.width - pad, p.y + p.height - 11.0 * u),
+                    Anchor::Right,
                 );
             }
         }
+
+        // You.
+        let name =
+            cx.m.setup
+                .place
+                .as_ref()
+                .and_then(|p| p.name.split(',').next())
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    let z = cx.m.setup.clock.timezone.as_str();
+                    z.rsplit('/').next().unwrap_or(z).replace('_', " ")
+                });
+        let (h24, h12) = both_times(&here);
+        let cxp = hero.center_x();
+        let top = hero.y + 16.0 * u;
+        cx.micro(8.0, c.primary, 0.95).draw(f, "YOU ARE HERE", Point::new(cxp, top), Anchor::Center);
+        let title = cx.sans(Weight::Light, 20.0, c.text, 1.0);
+        draw_clipped(f, &title, &name, Point::new(cxp, top + 22.0 * u), hero.width - 24.0 * u, Anchor::Center);
+        let secs = format!(":{:02}", here.second());
+        let big = cx.mono(Weight::ExtraLight, 60.0, c.text, 1.0);
+        let size = fit(&big, &format!("{h24}{secs}"), hero.width * 0.82, (hero.height * 0.3).max(10.0));
+        let big = hud::Label { size, ..big };
+        let side = hud::Label { size: size * 0.4, weight: Weight::Light, color: color(c.text_dim, cx.fade), ..big };
+        let total = big.width(&h24) + side.width(&secs);
+        let y = hero.y + hero.height * 0.52;
+        let x0 = cxp - total / 2.0;
+        let w = big.draw(f, &h24, Point::new(x0, y), Anchor::Left);
+        side.draw(f, &secs, Point::new(x0 + w, y - size * 0.18), Anchor::Left);
+        cx.mono(Weight::Normal, (size / u * 0.3).clamp(11.0, 20.0), c.primary, 0.95).draw(
+            f,
+            &h12,
+            Point::new(cxp, y + size * 0.62),
+            Anchor::Center,
+        );
+        let zone = cx.m.setup.clock.timezone.replace('_', " ").to_uppercase();
+        cx.micro(7.5, c.text_dim, 0.85).draw(
+            f,
+            &format!("{} · {}", cx.short_date(cx.m.unix), utc(here_off)),
+            Point::new(cxp, hero.y + hero.height - 30.0 * u),
+            Anchor::Center,
+        );
+        draw_clipped(
+            f,
+            &cx.micro(7.0, c.text_dim, 0.6),
+            &zone,
+            Point::new(cxp, hero.y + hero.height - 15.0 * u),
+            hero.width - 20.0 * u,
+            Anchor::Center,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_text() {
+        assert_eq!(offset_from(5 * 3600), "+5H");
+        assert_eq!(offset_from(-3 * 3600 - 1800), "−3.5H");
+        assert_eq!(offset_from(0), "SAME TIME");
+        assert_eq!(utc(-5 * 3600), "UTC−5");
+        assert_eq!(utc(5 * 3600 + 1800), "UTC+5:30");
+        let z: jiff::ZonedDateTime = "2026-12-13T00:07:00+00:00[UTC]".parse().unwrap();
+        assert_eq!(both_times(&z), ("00:07".into(), "12:07 AM".into()));
+        let z: jiff::ZonedDateTime = "2026-12-13T14:05:00+00:00[UTC]".parse().unwrap();
+        assert_eq!(both_times(&z), ("14:05".into(), "2:05 PM".into()));
     }
 }

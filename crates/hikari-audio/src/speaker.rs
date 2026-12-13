@@ -31,14 +31,18 @@ pub struct Voice {
     speaking: Arc<AtomicBool>,
     /// What is being said, lower case; empty when quiet.
     saying: Arc<Mutex<String>>,
+    /// When speech last ended.
+    ended: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Voice {
     /// `synth` is `None` when no voice is installed: replies are then only shown.
+    /// `pause_ms` is the silence left between sentences.
     pub fn start(
         synth: Option<Lazy<Box<dyn Synth>>>,
         output: Box<dyn Output>,
         speed: f32,
+        pause_ms: u32,
         events: Sender<Event>,
     ) -> Self {
         let (jobs, job_rx) = channel();
@@ -46,24 +50,26 @@ impl Voice {
         let generation = Arc::new(AtomicU64::new(0));
         let speaking = Arc::new(AtomicBool::new(false));
         let saying = Arc::new(Mutex::new(String::new()));
+        let ended = Arc::new(Mutex::new(None));
         {
             let generation = generation.clone();
             let events = events.clone();
             std::thread::Builder::new()
                 .name("synth".into())
-                .spawn(move || synth_loop(synth, speed, job_rx, out_tx, generation, events))
+                .spawn(move || synth_loop(synth, speed, pause_ms, job_rx, out_tx, generation, events))
                 .expect("spawn synth thread");
         }
         {
             let generation = generation.clone();
             let speaking = speaking.clone();
             let saying = saying.clone();
+            let ended = ended.clone();
             std::thread::Builder::new()
                 .name("playback".into())
-                .spawn(move || play_loop(output, out_rx, generation, speaking, saying, events))
+                .spawn(move || play_loop(output, out_rx, generation, speaking, saying, ended, events))
                 .expect("spawn playback thread");
         }
-        Self { jobs, generation, speaking, saying }
+        Self { jobs, generation, speaking, saying, ended }
     }
 
     pub fn speak(&self, id: u64, text: String) {
@@ -85,6 +91,13 @@ impl Voice {
         self.speaking.load(Ordering::SeqCst)
     }
 
+    /// Speaking, or stopped less than `tail` ago: the room may still carry
+    /// the last words.
+    pub fn is_speaking_or_within(&self, tail: Duration) -> bool {
+        self.is_speaking()
+            || self.ended.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some_and(|t| t.elapsed() < tail)
+    }
+
     /// True while saying something that contains "Hikari", which must not wake it.
     pub fn says_own_name(&self) -> bool {
         self.says("hikari")
@@ -97,9 +110,26 @@ impl Voice {
     }
 }
 
+/// Trim the silence the voice leaves around a sentence: at most a hundredth
+/// of a second before it, and `pause_ms` after it (the gap to the next one).
+pub fn tidy_pauses(samples: &[f32], rate: u32, pause_ms: u32) -> &[f32] {
+    let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if peak <= 0.0 {
+        return &samples[..0];
+    }
+    let quiet = (peak * 0.02).max(0.002);
+    let Some(first) = samples.iter().position(|s| s.abs() > quiet) else { return &samples[..0] };
+    let last = samples.iter().rposition(|s| s.abs() > quiet).unwrap_or(first);
+    let lead = rate as usize / 100;
+    let tail = (rate as u64 * u64::from(pause_ms) / 1000) as usize;
+    &samples[first.saturating_sub(lead)..(last + 1 + tail).min(samples.len())]
+}
+
+#[allow(clippy::too_many_arguments)]
 fn synth_loop(
     mut synth: Option<Lazy<Box<dyn Synth>>>,
     speed: f32,
+    pause_ms: u32,
     jobs: Receiver<Job>,
     out: Sender<Out>,
     generation: Arc<AtomicU64>,
@@ -137,6 +167,7 @@ fn synth_loop(
                     });
                     match result {
                         Ok((samples, rate)) => {
+                            let samples = tidy_pauses(&samples, rate, pause_ms).to_vec();
                             let _ = out.send(Out::Audio { generation: g, samples, rate });
                         }
                         Err(e) => {
@@ -185,6 +216,7 @@ fn play_loop(
     generation: Arc<AtomicU64>,
     speaking: Arc<AtomicBool>,
     saying: Arc<Mutex<String>>,
+    ended: Arc<Mutex<Option<Instant>>>,
     events: Sender<Event>,
 ) {
     let mut stream: Option<(Box<dyn Playback>, u32)> = None;
@@ -249,6 +281,7 @@ fn play_loop(
                     }
                 }
                 stream = None;
+                *ended.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
                 speaking.store(false, Ordering::SeqCst);
                 saying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
                 let _ = events.send(Event::Spoke { id, interrupted: cut });
@@ -263,6 +296,8 @@ fn play_loop(
                     let _ = s.drain();
                 }
                 stream = None;
+                // Its own chime is no clap or request either.
+                *ended.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
             }
         }
     }
@@ -313,11 +348,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pauses_between_sentences_are_trimmed() {
+        // At 1 kHz: half a second of silence, a sound, then a second of silence.
+        let mut clip = vec![0.0; 500];
+        clip.extend(std::iter::repeat_n(0.3, 200));
+        clip.extend(std::iter::repeat_n(0.001, 1000));
+        let t = tidy_pauses(&clip, 1000, 150);
+        // Ten milliseconds before, 150 after.
+        assert_eq!(t.len(), 10 + 200 + 150);
+        assert_eq!(t[10], 0.3);
+        assert!(tidy_pauses(&[0.0; 100], 1000, 150).is_empty());
+        // Never longer than it was.
+        assert_eq!(tidy_pauses(&[0.5; 50], 1000, 150).len(), 50);
+    }
+
     fn voice(log: &Log) -> (Voice, Receiver<Event>) {
         let (tx, rx) = channel();
         let synth: Lazy<Box<dyn Synth>> =
             Lazy::new(|| Ok(Box::new(FakeSynth) as Box<dyn Synth>), vec![], Duration::ZERO);
-        (Voice::start(Some(synth), Box::new(FakeOut(log.clone())), 1.0, tx), rx)
+        (Voice::start(Some(synth), Box::new(FakeOut(log.clone())), 1.0, 150, tx), rx)
     }
 
     fn until_spoke(rx: &Receiver<Event>, id: u64) -> Vec<Event> {

@@ -44,8 +44,10 @@ microphone = "auto"       # "auto" follows the system default; or a name from `h
 speaker = "auto"
 wake_sensitivity = 0.65   # 0 (strict, fewer false wakes) to 1 (eager)
 stt_model = "auto"        # or a folder in ~/.local/share/hikari/voice/stt
-tts_voice = "auto"        # or a folder in ~/.local/share/hikari/voice/tts
-speech_rate = 1.0         # 0.5 to 2
+tts_voice = "auto"        # alan (British man, the default), or ryan, northern, alba;
+                          # get others with scripts/get-voice.sh --voice NAME
+speech_rate = 1.15        # 0.5 to 2; 1 is the voice's own pace
+sentence_pause_ms = 150   # the pause between sentences
 speak_replies = true      # false: show replies without speaking them
 end_silence_ms = 800      # the pause that ends a request
 listen_while_visible = true # while the HUD is shown, hear requests without "Hikari"
@@ -55,6 +57,9 @@ unload_after_s = 300      # free the recogniser's memory after this long idle (0
 threads = 0               # threads for the speech models; 0 picks for your CPU
 duck_music = 0.15         # music volume while Hikari listens or speaks (mixer scale: 0.2 quiet, 0.1 silent); 1.0: leave it, 0.0: pause it
 music_wake_sensitivity = 0.45 # the wake word while music plays on the speakers
+double_clap = true        # two claps wake Hikari, like saying its name (HUD hidden)
+double_clap_visible = "play Should I Stay or Should I Go - Remastered by The Clash"
+                          # what two claps do with the HUD showing; "" for nothing
 
 [spotify]
 enabled = true
@@ -65,7 +70,7 @@ open_app = true           # open the Spotify app when there's nowhere to play
 [welcome_home]            # say "wake up, daddy's home"
 enabled = true
 lines = ["Good to have you back. Bringing everything online.", "..."]
-song = "Back in Black by AC/DC"   # played on Spotify after the lines; "" for none
+song = ""                 # a song to play on Spotify after the lines ("Song by Artist"); none by default
 
 [today]                   # the Today dashboard; see dashboards.md
 online = true             # read Wikipedia's daily feed (headlines, this day in history)

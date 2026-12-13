@@ -43,6 +43,10 @@ pub const KEYWORDS: &str = "\
 ▁HU SH #0.25 @HUSH
 ";
 
+/// The voice `tts_voice = "auto"` picks when it is installed (scripts/get-voice.sh
+/// installs it by default): a British man.
+pub const DEFAULT_VOICE: &str = "en_GB-alan-medium";
+
 /// The keyword the spotter reports for the wake word; every other keyword in
 /// [`KEYWORDS`] is a stop word.
 pub const WAKE_KEYWORD: &str = "HIKARI";
@@ -50,6 +54,22 @@ pub const WAKE_KEYWORD: &str = "HIKARI";
 /// The words a spotted stop keyword stands for ("NEVER_MIND" is "never mind").
 pub fn stop_word(keyword: &str) -> Option<String> {
     (keyword != WAKE_KEYWORD).then(|| keyword.replace('_', " ").to_lowercase())
+}
+
+/// What stops Hikari talking, as the recogniser writes it.
+const STOP_PHRASES: &[&str] =
+    &["stop", "cancel", "quiet", "shut up", "enough", "never mind", "nevermind", "hush", "silence"];
+
+/// The stop word in transcribed `text`, if any, other than one `own` says
+/// is in Hikari's own words (and may be its echo).
+pub fn stop_said(text: &str, own: impl Fn(&str) -> bool) -> Option<String> {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let joined = format!(" {} ", words.join(" "));
+    STOP_PHRASES.iter().find(|p| joined.contains(&format!(" {p} ")) && !own(p)).map(|p| (*p).to_string())
 }
 
 /// Whether transcribed `text` begins with something like "Hikari" ("Hi Kari",
@@ -232,10 +252,20 @@ impl VoiceDir {
         let base = self.root.join("tts");
         let dirs = subdirs(&base);
         if !is_auto(wanted) {
-            return tts_in(&base.join(wanted))
+            // The folder's name, or part of it ("alan" for en_GB-alan-medium).
+            let part = wanted.to_lowercase().replace(['-', ' '], "_");
+            let near = dirs.iter().filter(|d| file_name(d).to_lowercase().replace('-', "_").contains(&part));
+            return std::iter::once(base.join(wanted))
+                .chain(near.cloned())
+                .find_map(|d| tts_in(&d))
                 .ok_or_else(|| format!("no voice named {wanted} in {} (found: {})", base.display(), names(&dirs)));
         }
-        dirs.iter().find_map(|d| tts_in(d)).ok_or_else(|| format!("no voice in {}; run install.sh", base.display()))
+        // The default voice when it is installed, else any.
+        let preferred = dirs.iter().filter(|d| file_name(d) == DEFAULT_VOICE);
+        preferred
+            .chain(dirs.iter())
+            .find_map(|d| tts_in(d))
+            .ok_or_else(|| format!("no voice in {}; run install.sh", base.display()))
     }
 }
 
@@ -393,6 +423,19 @@ mod tests {
     }
 
     #[test]
+    fn stop_words_in_what_was_heard() {
+        let none = |_: &str| false;
+        assert_eq!(stop_said("Stop!", none).as_deref(), Some("stop"));
+        assert_eq!(stop_said("the weather today is okay, stop", none).as_deref(), Some("stop"));
+        assert_eq!(stop_said("Never mind.", none).as_deref(), Some("never mind"));
+        // Words that only sound alike are not stop words.
+        assert_eq!(stop_said("and now the forecast", none), None);
+        assert_eq!(stop_said("unstoppable enoughness", none), None);
+        // Hikari saying it is no proof anyone else did.
+        assert_eq!(stop_said("that's enough for today", |w| w == "enough"), None);
+    }
+
+    #[test]
     fn finds_models() {
         let t = tempfile::tempdir().unwrap();
         let v = VoiceDir::new(t.path());
@@ -446,5 +489,15 @@ mod tests {
         assert_eq!(tts.espeak_voice.as_deref(), Some("en-gb-x-rp"));
         assert_eq!(tts.length_scale, 1.1);
         assert_eq!(tts.noise_scale, 0.5);
+
+        // The default voice wins "auto" when it is there; a voice can be
+        // named by part of its folder's name.
+        let alan = v.root.join(format!("tts/{DEFAULT_VOICE}"));
+        touch(&alan, &[&format!("{DEFAULT_VOICE}.onnx"), "tokens.txt"]);
+        touch(&v.root.join("tts/en_US-ryan-medium"), &["en_US-ryan-medium.onnx", "tokens.txt"]);
+        assert_eq!(v.tts("auto").unwrap().name, DEFAULT_VOICE);
+        assert_eq!(v.tts("ryan").unwrap().name, "en_US-ryan-medium");
+        assert_eq!(v.tts("alba").unwrap().name, "en_GB-alba-medium");
+        assert!(v.tts("bob").is_err());
     }
 }

@@ -84,6 +84,8 @@ pub enum Event {
     /// A stop word ("stop", "cancel", ...) cut Hikari short while the HUD was
     /// shown; speech has already stopped.
     Stopped { word: String },
+    /// Two claps.
+    Clap,
     /// Nothing was said before the window closed.
     NothingHeard { answer: bool },
     /// Microphone level (0 to 1) while listening, or the voice level while speaking.

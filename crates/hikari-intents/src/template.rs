@@ -10,7 +10,7 @@
 //! it for the spoken words, allowing for misheard words (fuzzy matches),
 //! left-out words and extra words, then turns the cost into a confidence.
 
-use crate::normalize::{is_filler, is_light, tokens};
+use crate::normalize::{is_article, is_filler, is_light, tokens};
 use crate::slots::{self, Lexicon, SlotKind, Value};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
@@ -196,7 +196,9 @@ impl Template {
             // An extra spoken word the template does not have.
             if pos < n {
                 let w = &input[pos];
-                let c = if is_filler(w) { EXTRA_FILLER } else { EXTRA_WORD };
+                // "Add a periodic table", "turn on the lights": an article the
+                // phrase leaves out costs about as little as "please".
+                let c = if is_filler(w) || is_article(w) { EXTRA_FILLER } else { EXTRA_WORD };
                 relax(state, pos + 1, c, Step::Extra, &mut heap);
             }
             for edge in &self.edges[state] {

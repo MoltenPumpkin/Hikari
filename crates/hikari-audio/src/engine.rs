@@ -257,6 +257,11 @@ impl Ears {
         self.vad.reset();
     }
 
+    /// The last `n` samples heard (at most two seconds).
+    pub fn recent_audio(&self, n: usize) -> Vec<f32> {
+        self.recent(n)
+    }
+
     fn recent(&self, n: usize) -> Vec<f32> {
         let n = n.min(self.ring.len());
         self.ring.iter().skip(self.ring.len() - n).copied().collect()

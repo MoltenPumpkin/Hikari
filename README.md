@@ -11,7 +11,7 @@ every detected value can be overridden.
 > **Status: phase 5 of 9.** Detection, `hikari doctor`, the background
 > service, the Core HUD, the voice loop (wake word, speech recognition,
 > spoken replies), full-screen dashboards on every monitor (the periodic
-> table, the Earth and sky, today, this computer) with profiles that follow
+> table, the Earth, today, this computer) with profiles that follow
 > what is plugged in, a programmable boot sequence, and the first 96
 > commands, including Spotify, work today. The full command library comes
 > next.
@@ -155,14 +155,26 @@ wake word: just say "what time is it". Without the wake word, only a request
 that clearly matches a command gets a reply, so talk not meant for Hikari is
 shown in the transcript and otherwise left alone. Hiding the HUD goes back to
 waiting for "Hikari" (set `voice.listen_while_visible = false` to always need
-it).
+it), and so does locking the screen: while it is locked, only "Hikari" is heard.
+
+**Two claps** work like saying "Hikari" while the HUD is hidden. With the HUD
+on screen they play "Should I Stay or Should I Go" by The Clash on Spotify;
+`voice.double_clap_visible` changes that to any request, and
+`voice.double_clap = false` turns clapping off. A clap is told from talking,
+typing and music by how suddenly it starts, how bright it sounds and how fast
+it dies away, and two only count with quiet before and after.
+
+"A" and "the" never matter: "add a periodic table to the left screen", "add
+the periodic table to the left screen" and "add periodic table to left screen"
+are the same request.
 
 Several requests can share one sentence. Anything that is hard to undo
 (shutting down, restarting, logging out) is always confirmed first, and for a
 few seconds after a question "yes", "no", "skip" and "cancel" work without
 saying "Hikari" again. Saying "Hikari" while it is talking interrupts it, and
 with the HUD on screen so do "stop", "cancel", "be quiet", "shut up",
-"enough", "never mind" and "hush" on their own. With the HUD hidden it takes
+"enough", "never mind" and "hush" on their own (each is checked by the
+recogniser first, so Hikari's own voice can't stop it). With the HUD hidden it takes
 "Hikari, stop", which also silences a ringing alarm. Everything runs on your machine;
 nothing you say leaves it.
 
@@ -187,7 +199,11 @@ actions, themes, the HUD, and the dashboards on your monitors. Add your own, whi
 The speech engine is [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): a
 small keyword spotter listens for "Hikari", Silero VAD hears when you stop
 speaking, [Moonshine](https://github.com/usefulsensors/moonshine) transcribes
-the request, and a [Piper](https://github.com/rhasspy/piper) voice replies.
+the request, and a [Piper](https://github.com/rhasspy/piper) voice replies:
+a British man by default, a little faster than the voice's own pace, with
+short pauses between sentences (`voice.tts_voice`, `voice.speech_rate` and
+`voice.sentence_pause_ms`; `scripts/get-voice.sh --voice ryan` adds an
+American man, `--voice alba` the earlier Scottish woman).
 The recogniser loads the moment the wake word fires, while you are still
 talking (your words are buffered meanwhile), stays loaded while the HUD is
 shown, and unloads after five idle minutes. Each clip is levelled and padded

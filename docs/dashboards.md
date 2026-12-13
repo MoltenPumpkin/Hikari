@@ -12,7 +12,7 @@ Hikari picks the profile that matches the monitors plugged in.
 | `main-hud` | The HUD: the voice orb, the clock and the conversation |
 | `minimal-clock` | A large clock, the date and a ruler of the day |
 | `periodic-table` | All 118 elements by family, with one in detail (the element of the day, then the rest in turn) |
-| `earth` | The Earth turning, with day and night and the Sun and Moon overhead; the season and daylight where you are; the Moon's phase; the planets where they are today and where to look for them tonight; the world's clocks. All worked out offline from the time and your location |
+| `earth` | "Earth": the planet turning, with day and night and the Sun and Moon overhead; the season and daylight where you are; the Moon's phase; the planets where they are today and where to look for them tonight. Beneath it, the time in 38 cities from Honolulu to Auckland, west to east, each in 24-hour and 12-hour time, with where you are in the middle. All worked out offline from the time and your location |
 | `today` | The date, today's headlines, this day in history and what people are reading, from Wikipedia; and your day so far (what you asked, what played, timers and reminders) |
 | `system` | This computer: what it is, and live readings of the processor, memory, graphics, power, network, disks, sensors and the busiest programs, taken once a second while it is on screen |
 
@@ -63,8 +63,9 @@ hikari monitors remove system                      # take one away
 hikari monitors clear 2                            # take everything off monitor 2
 ```
 
-By voice: "put the minimal clock on the left screen", "put the periodic table
-on monitor 2", "remove the system dashboard", "clear the laptop screen".
+By voice: "put the minimal clock on the left screen", "add the earth dashboard
+to the left screen", "add a periodic table to monitor 2", "remove the system
+dashboard", "clear the laptop screen".
 
 A dashboard is on one monitor at a time, so putting it somewhere moves it.
 A monitor holds one full-screen dashboard, one docked dashboard per edge and

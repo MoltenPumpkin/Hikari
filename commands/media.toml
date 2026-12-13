@@ -15,7 +15,7 @@ examples = ["pause", "pause the music", "stop the music", "pause the video"]
 [[command]]
 id = "media.next"
 summary = "Skip to the next track"
-phrases = ["next [song|track]", "skip [this] [song|track]", "(play|go to) the next (song|track)", "skip (ahead|forward)"]
+phrases = ["next [song|track]", "skip [this] [song|track]", "(play|go to) [the] next (song|track|one)", "skip (ahead|forward)"]
 examples = ["next song", "skip this song", "next", "play the next track", "skip"]
 
 [[command]]

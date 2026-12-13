@@ -238,6 +238,11 @@ impl Commands {
         !media::playing(&self.buses).await.is_empty()
     }
 
+    /// Whether the screen is locked; `None` when nothing could say.
+    pub async fn screen_locked(&self) -> Option<bool> {
+        login::locked(&self.buses).await
+    }
+
     /// Pause every playing player; returns their bus names, to resume later.
     pub async fn pause_players(&self) -> Vec<String> {
         let mut paused = Vec::new();

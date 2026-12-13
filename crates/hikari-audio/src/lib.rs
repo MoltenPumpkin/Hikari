@@ -6,6 +6,7 @@
 //! inside the worker process, so a crash in the speech runtime never takes the
 //! daemon down with it.
 
+pub mod clap;
 pub mod device;
 pub mod engine;
 pub mod espeak;

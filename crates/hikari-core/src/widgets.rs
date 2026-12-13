@@ -45,7 +45,7 @@ pub const CATALOG: &[WidgetInfo] = &[
     w(
         "world-clocks",
         Data::None,
-        "The time in cities around the world (setting `cities`: IANA zones, comma-separated)",
+        "The time around the world, west to east with you in the middle, in 24- and 12-hour time (setting `cities`: IANA zones)",
     ),
     // The elements.
     w("periodic-table", Data::None, "All 118 elements by family, with a featured element in the gap"),

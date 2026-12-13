@@ -106,11 +106,10 @@ impl Default for WelcomeHomeConfig {
                 "Good to have you back. Bringing everything online.",
                 "Displays awake. Voice link clear. Every system is green.",
                 "I kept the lights warm while you were out.",
-                "And something to walk in to.",
             ]
             .map(String::from)
             .to_vec(),
-            song: "Back in Black by AC/DC".into(),
+            song: String::new(),
         }
     }
 }
@@ -176,10 +175,14 @@ pub struct VoiceConfig {
     /// Speech recognition model: `auto` or a folder name under
     /// `~/.local/share/hikari/voice/stt`, such as `moonshine-base-en`.
     pub stt_model: String,
-    /// Voice for replies: `auto` or a folder name under `~/.local/share/hikari/voice/tts`.
+    /// Voice for replies: `auto` (the British male voice when installed), a
+    /// folder name under `~/.local/share/hikari/voice/tts`, or part of one
+    /// (`alan`, `ryan`, `alba`).
     pub tts_voice: String,
-    /// Speaking speed; 1 is normal, 1.2 is a fifth faster.
+    /// Speaking speed; 1 is the voice's own pace, 1.2 is a fifth faster.
     pub speech_rate: f32,
+    /// The pause between sentences, in milliseconds.
+    pub sentence_pause_ms: u32,
     /// Speak replies aloud (captions are always shown).
     pub speak_replies: bool,
     /// Pause, in milliseconds, that ends a request.
@@ -200,6 +203,11 @@ pub struct VoiceConfig {
     /// The wake word's sensitivity while music plays on the speakers, lower
     /// than usual so a lyric is less likely to wake Hikari.
     pub music_wake_sensitivity: f32,
+    /// Two claps wake Hikari, like saying its name (while the HUD is hidden).
+    pub double_clap: bool,
+    /// What two claps do while the HUD is showing: a request, as you would
+    /// say it. Empty: nothing.
+    pub double_clap_visible: String,
 }
 
 impl Default for VoiceConfig {
@@ -212,7 +220,8 @@ impl Default for VoiceConfig {
             listen_while_visible: true,
             stt_model: "auto".into(),
             tts_voice: "auto".into(),
-            speech_rate: 1.0,
+            speech_rate: 1.15,
+            sentence_pause_ms: 150,
             speak_replies: true,
             end_silence_ms: 800,
             max_request_s: 12.0,
@@ -221,6 +230,8 @@ impl Default for VoiceConfig {
             threads: 0,
             duck_music: 0.15,
             music_wake_sensitivity: 0.45,
+            double_clap: true,
+            double_clap_visible: "play Should I Stay or Should I Go - Remastered by The Clash".into(),
         }
     }
 }
@@ -309,6 +320,13 @@ impl Config {
                 warnings.push(format!("hikari.toml: voice.{name} = {value} is out of range; using {clamped}"));
                 *value = clamped;
             }
+        }
+        if v.sentence_pause_ms > 2000 {
+            warnings.push(format!(
+                "hikari.toml: voice.sentence_pause_ms = {} is out of range; using 2000",
+                v.sentence_pause_ms
+            ));
+            v.sentence_pause_ms = 2000;
         }
         if !(200..=3000).contains(&v.end_silence_ms) {
             let clamped = v.end_silence_ms.clamp(200, 3000);

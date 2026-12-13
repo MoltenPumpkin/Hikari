@@ -556,6 +556,39 @@ impl Conversation {
         }
     }
 
+    /// Two claps: with the HUD hidden, the same as saying "Hikari"; with it
+    /// showing, the request set in `voice.double_clap_visible`.
+    async fn on_claps(self: &Arc<Self>, daemon: &Arc<Daemon>) {
+        let (visible, locked, booting, phase, voice) = {
+            let i = daemon.lock();
+            (i.visible, i.locked, i.boot.scene.is_some(), i.voice.phase, i.config.voice.clone())
+        };
+        if locked || booting || matches!(phase, VoicePhase::Thinking | VoicePhase::Speaking) {
+            tracing::debug!("two claps ignored: Hikari is busy or the screen is locked");
+            return;
+        }
+        if visible {
+            let request = voice.double_clap_visible.trim().to_string();
+            if request.is_empty() {
+                return;
+            }
+            tracing::info!("two claps: {request}");
+            daemon.push_transcript(true, Speaker::Hikari, "Two claps");
+            let answer = self.respond(daemon, &request, Source::Voice).await;
+            self.deliver(daemon, &answer, Source::Voice);
+        } else if voice.double_clap {
+            tracing::info!("two claps: listening");
+            let seconds = voice.max_request_s.min(8.0);
+            if self.voice.send(hikari_audio::Request::Listen { seconds }) {
+                self.ringing.store(false, Ordering::SeqCst);
+                daemon.duck();
+                daemon.set_visible(true);
+                daemon.set_caption(None);
+                daemon.set_voice(VoiceState { phase: VoicePhase::Listening, ..Default::default() });
+            }
+        }
+    }
+
     /// A timer, alarm or reminder fell due.
     pub async fn fire(self: &Arc<Self>, daemon: &Arc<Daemon>, item: Item) {
         let message = self.commands.fired_message(&item);
@@ -613,6 +646,7 @@ impl Conversation {
                 daemon.sync_attention();
             }
             Event::Playback { level, bands, heard, own_voice } => daemon.on_playback(level, bands, heard, own_voice),
+            Event::Clap => self.on_claps(daemon).await,
             Event::Wake => {
                 // Reacting to an alarm with "Hikari…" silences it.
                 self.ringing.store(false, Ordering::SeqCst);

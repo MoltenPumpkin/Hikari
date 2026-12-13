@@ -64,7 +64,14 @@ impl Loudness {
         }
     }
 
-    /// Forget it (the monitor stopped being listened to).
+    /// Whether it has been loud long enough to count as music, however
+    /// quiet it is right now (it may only have been turned down).
+    pub fn heard_music(&self) -> bool {
+        self.sustained
+    }
+
+    /// Forget it (the monitor stopped being listened to, or the player
+    /// that was playing stopped).
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -116,8 +123,24 @@ pub struct MusicState {
 
 impl MusicState {
     pub fn music(&self, now: Instant) -> bool {
-        // Turned down by Hikari, it is still playing.
-        self.players_playing || self.speakers.playing(now) || self.ducked.is_some()
+        // Turned down by Hikari, it is still playing: paused by Hikari, or
+        // quieter on the speakers than it was. Once the player itself stops,
+        // it isn't.
+        let ducked = match &self.ducked {
+            Some(Ducked::Paused(_)) => true,
+            Some(Ducked::Volumes(_)) => self.speakers.heard_music(),
+            None => false,
+        };
+        self.players_playing || self.speakers.playing(now) || ducked
+    }
+
+    /// What the players say now. A player that was playing and stopped ends
+    /// the music at once, rather than after the pause allowed between songs.
+    pub fn set_players_playing(&mut self, playing: bool) {
+        if self.players_playing && !playing && !matches!(self.ducked, Some(Ducked::Paused(_))) {
+            self.speakers.reset();
+        }
+        self.players_playing = playing;
     }
 }
 
@@ -145,7 +168,7 @@ impl Daemon {
         {
             let mut inner = self.lock();
             let m = &mut inner.music;
-            m.players_playing = any_playing || snapshot.as_ref().is_some_and(|(p, _)| p.status == "Playing");
+            m.set_players_playing(any_playing || snapshot.as_ref().is_some_and(|(p, _)| p.status == "Playing"));
             let ducked = m.ducked.is_some();
             let guard = m.guard;
             let media = snapshot.and_then(|(p, d)| {
@@ -441,6 +464,33 @@ mod tests {
             l.feed(0.9, true, at(ms));
         }
         assert!(!l.playing(at(3000)));
+    }
+
+    #[test]
+    fn music_ends_when_the_player_stops() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut m = MusicState::default();
+        m.set_players_playing(true);
+        for ms in (0..=3000).step_by(250) {
+            m.speakers.feed(0.6, false, at(ms));
+        }
+        assert!(m.music(at(3000)));
+        // Turned down while Hikari speaks: still music.
+        m.ducked = Some(Ducked::Volumes(Vec::new()));
+        m.speakers.feed(0.1, false, at(3500));
+        assert!(m.music(at(3600)));
+        // Paused: over straight away, not four seconds later.
+        m.set_players_playing(false);
+        m.speakers.feed(0.0, false, at(3700));
+        assert!(!m.music(at(3800)));
+        // Music no player reports still lingers between songs.
+        let mut m = MusicState::default();
+        for ms in (0..=3000).step_by(250) {
+            m.speakers.feed(0.6, false, at(ms));
+        }
+        m.speakers.feed(0.0, false, at(3200));
+        assert!(m.music(at(5000)));
     }
 
     #[test]

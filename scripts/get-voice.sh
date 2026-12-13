@@ -5,19 +5,25 @@
 #   scripts/get-voice.sh                      the defaults (about 380 MB)
 #   scripts/get-voice.sh --stt moonshine-tiny-en   a smaller, faster recogniser
 #   scripts/get-voice.sh --stt whisper-base.en
+#   scripts/get-voice.sh --voice ryan         another voice: alan (British
+#                                             male, the default), northern-male,
+#                                             ryan (American male), alba
+#                                             (Scottish female)
 #
-# With more than one recogniser installed, choose with stt_model under
-# [voice] in ~/.config/hikari/hikari.toml.
+# With more than one recogniser or voice installed, choose with stt_model or
+# tts_voice under [voice] in ~/.config/hikari/hikari.toml.
 #
 # Every file is checked against a pinned SHA-256 before it is used. Files
 # already in place are skipped, so running it again is cheap.
 set -eu
 
 stt="moonshine-base-en"
+tts="alan"
 while [ $# -gt 0 ]; do
     case "$1" in
         --stt) stt="${2:?--stt needs a model name}"; shift 2 ;;
-        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --voice) tts="${2:?--voice needs a voice name}"; shift 2 ;;
+        -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "get-voice.sh: unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -58,9 +64,24 @@ kws_url="kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
 kws_sum="f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"
 vad_url="asr-models/silero_vad.onnx"
 vad_sum="9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
-tts_name="en_GB-alba-medium"
-tts_url="tts-models/vits-piper-en_GB-alba-medium.tar.bz2"
-tts_sum="fcd45962906933eec4431d3688f7d74aaac8713c87c6717f91fd3b23463aa1a1"
+case "$tts" in
+    alan|en_GB-alan-medium)
+        tts_name="en_GB-alan-medium"
+        tts_sum="a48d4017da0f77668b27bed63fe6e04dd64c6397e1fadad4f460efb0ef7c9012" ;;
+    northern-male|en_GB-northern_english_male-medium)
+        tts_name="en_GB-northern_english_male-medium"
+        tts_sum="2bb2c1e709f58c11f17c693b3b38f500e110e7f54f2651774ec48b8d41f12c55" ;;
+    ryan|en_US-ryan-medium)
+        tts_name="en_US-ryan-medium"
+        tts_sum="c546af78b6395b4e7c4ce1ed899438b64426a362f5d4ec5fecd090ded9ad7505" ;;
+    alba|en_GB-alba-medium)
+        tts_name="en_GB-alba-medium"
+        tts_sum="fcd45962906933eec4431d3688f7d74aaac8713c87c6717f91fd3b23463aa1a1" ;;
+    *)
+        echo "get-voice.sh: unknown voice $tts (choose alan, northern-male, ryan or alba)" >&2
+        exit 2 ;;
+esac
+tts_url="tts-models/vits-piper-$tts_name.tar.bz2"
 
 if command -v curl >/dev/null 2>&1; then
     fetch() { curl -fL --retry 3 --progress-bar -o "$2" "$1"; }

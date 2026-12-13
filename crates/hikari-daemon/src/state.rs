@@ -63,6 +63,8 @@ pub struct Inner {
     pub day_date: Option<jiff::civil::Date>,
     /// The boot sequence.
     pub boot: crate::boot::BootState,
+    /// The screen is locked: open listening stops until it is unlocked.
+    pub locked: bool,
 }
 
 pub struct Daemon {
@@ -111,6 +113,7 @@ impl Daemon {
             today: Default::default(),
             day_date: None,
             boot: Default::default(),
+            locked: false,
         };
         (inner.monitors, inner.monitors_warnings) = MonitorsConfig::load(&paths.monitors_file());
         crate::layout::remember_screens(&paths, &mut inner, true);
@@ -372,6 +375,8 @@ impl Daemon {
                 && inner.config.voice.listen_while_visible
                 // Music on the speakers would be heard as requests.
                 && inner.music.guard != hikari_core::ipc::MusicGuard::WakeWordOnly
+                // Nobody is there to talk to it.
+                && !inner.locked
         };
         on && self.talk.voice.is_running()
     }
@@ -380,6 +385,20 @@ impl Daemon {
     pub fn rest_voice(&self) -> VoiceState {
         let phase = if self.attending() { VoicePhase::Listening } else { VoicePhase::Idle };
         VoiceState { phase, ..VoiceState::default() }
+    }
+
+    /// The screen was locked or unlocked: listening openly stops while it is
+    /// locked (the wake word still works).
+    pub fn set_locked(&self, locked: bool) {
+        {
+            let mut inner = self.lock();
+            if inner.locked == locked {
+                return;
+            }
+            inner.locked = locked;
+        }
+        tracing::info!("screen {}", if locked { "locked: listening openly stops" } else { "unlocked" });
+        self.sync_attention();
     }
 
     /// Tell the speech worker whether to listen openly, and show it.

@@ -164,7 +164,7 @@ pub fn run(cfg: VoiceConfig, dir: VoiceDir) {
             let out = b.output(&cfg.speaker);
             let name = out.describe();
             let synth = if cfg.speak_replies { loaded.tts.take().map(|(_, l)| l) } else { None };
-            (name, Some(Voice::start(synth, out, cfg.speech_rate, ev_tx.clone())))
+            (name, Some(Voice::start(synth, out, cfg.speech_rate, cfg.sentence_pause_ms, ev_tx.clone())))
         }
         Err(e) => {
             let _ = ev_tx.send(Event::Warning { message: format!("No sound: {e}") });
@@ -207,7 +207,8 @@ pub fn run(cfg: VoiceConfig, dir: VoiceDir) {
     if let Ok(b) = &backend {
         spawn_playback(b.clone(), playback.clone(), in_tx.clone(), ev_tx.clone());
     }
-    let parts = Parts { events: &ev_tx, voice: voice.as_ref(), make_wake: &make_wake, playback: &playback };
+    let claps = listening && (cfg.double_clap || !cfg.double_clap_visible.trim().is_empty());
+    let parts = Parts { events: &ev_tx, voice: voice.as_ref(), make_wake: &make_wake, playback: &playback, claps };
     main_loop(in_rx, parts, ears.as_mut(), stt.as_mut());
 }
 
@@ -221,6 +222,8 @@ struct Parts<'a> {
     voice: Option<&'a Voice>,
     make_wake: &'a dyn Fn(f32) -> Result<Box<dyn WakeWord>, String>,
     playback: &'a AtomicU8,
+    /// Listen for two claps.
+    claps: bool,
 }
 
 /// Listen to what the speakers play, while asked to. The stream is closed
@@ -324,6 +327,11 @@ fn transcribe(stt: Option<&mut Lazy<Box<dyn Recognizer>>>, audio: &[f32]) -> Res
     stt.get()?.transcribe(audio)
 }
 
+/// How long open listening waits after Hikari stops talking.
+const ECHO_TAIL: Duration = Duration::from_millis(400);
+/// The audio checked when a stop word is spotted: 1.6 seconds.
+const STOP_CLIP: usize = MIC_RATE as usize * 8 / 5;
+
 /// How much new speech (in samples) between partial transcripts.
 const PARTIAL_EVERY: usize = MIC_RATE as usize / 2;
 
@@ -333,7 +341,8 @@ fn main_loop(
     mut ears: Option<&mut Ears>,
     mut stt: Option<&mut Lazy<Box<dyn Recognizer>>>,
 ) {
-    let Parts { events, voice, make_wake, playback } = parts;
+    let Parts { events, voice, make_wake, playback, claps } = parts;
+    let mut clap = claps.then(crate::clap::ClapDetector::new);
     let mut stt_warned = false;
     // The microphone's level, smoothed, to show how much of the music it hears.
     let mut heard = 0.0f32;
@@ -440,9 +449,20 @@ fn main_loop(
                 // Rises fast, falls over about a third of a second.
                 let now = crate::engine::level(&chunk);
                 heard = if now > heard { now } else { heard * 0.9 + now * 0.1 };
+                if let Some(c) = clap.as_mut() {
+                    // Hikari's own voice and chimes are not claps.
+                    if voice.is_some_and(|v| v.is_speaking_or_within(ECHO_TAIL)) {
+                        c.reset();
+                    } else if c.feed(&chunk) {
+                        eprintln!("hikari-voice: heard two claps");
+                        let _ = events.send(Event::Clap);
+                    }
+                }
                 let Some(e) = ears.as_deref_mut() else { continue };
                 e.mute_wake = voice.is_some_and(super::speaker::Voice::says_own_name);
-                e.paused = voice.is_some_and(super::speaker::Voice::is_speaking);
+                // Open listening waits a moment after Hikari stops, so the
+                // room's echo of its last words isn't heard as a request.
+                e.paused = voice.is_some_and(|v| v.is_speaking_or_within(ECHO_TAIL));
                 let heard_all = e.feed(&chunk);
                 let finished = heard_all.iter().any(|h| matches!(h, Heard::Utterance { .. }));
                 // Show the words as they are said: transcribe what there is so
@@ -462,8 +482,20 @@ fn main_loop(
                             // Hearing a word Hikari is saying may be its own echo.
                             match voice {
                                 Some(v) if v.is_speaking() && !v.says(&word) => {
-                                    v.hush();
-                                    let _ = events.send(Event::Stopped { word });
+                                    // The spotter is quick but Hikari's own voice can
+                                    // fool it: check what was said with the recogniser.
+                                    let clip = e.recent_audio(STOP_CLIP);
+                                    let heard = transcribe(stt.as_deref_mut(), &clip).unwrap_or_default();
+                                    match crate::models::stop_said(&heard, |w| v.says(w)) {
+                                        Some(said) => {
+                                            v.hush();
+                                            let _ = events.send(Event::Stopped { word: said });
+                                        }
+                                        None => eprintln!(
+                                            "hikari-voice: ignored \"{word}\" while talking: the recogniser heard \"{}\"",
+                                            heard.trim()
+                                        ),
+                                    }
                                 }
                                 _ => eprintln!("hikari-voice: ignored \"{word}\" heard while saying it"),
                             }

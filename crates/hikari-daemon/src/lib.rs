@@ -234,12 +234,20 @@ async fn watch_music(daemon: Arc<Daemon>) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // An echo canceller an earlier version set up and didn't take away.
     sound_server::remove_old_echo_cancel().await;
+    let mut ticks = 0u64;
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             _ = stop.changed() => return,
         }
         daemon.music_tick().await;
+        // Every other second: whether the screen is locked.
+        ticks += 1;
+        if ticks.is_multiple_of(2)
+            && let Some(locked) = daemon.talk.commands.screen_locked().await
+        {
+            daemon.set_locked(locked);
+        }
     }
 }
 

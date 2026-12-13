@@ -69,14 +69,14 @@ examples = ["what's on my screens", "list my monitors", "what profile am I using
 [[command]]
 id = "dashboard.assign"
 summary = "Put a dashboard on a monitor"
-phrases = ["(put|show|place|move) [the] {dashboard} [dashboard] (on|onto|to) [the|my] {monitor}", "(put|show) {monitor} [to] [the] {dashboard} [dashboard]", "{dashboard} [dashboard] on [the|my] {monitor}"]
-examples = ["put the minimal clock on the left screen", "show the system dashboard on monitor 2", "move the periodic table to the laptop screen", "minimal clock on the big screen"]
+phrases = ["(put|show|place|move|add|stick|throw) [the|a|an|my] {dashboard} [dashboard] (on|onto|to|on to) [the|my|a] {monitor}", "add [the|a|my] {dashboard} [dashboard] (on|onto|to) [the|my] {monitor}", "(put|show|give) [the|my] {monitor} [to] [the|a] {dashboard} [dashboard]", "[the|a] {dashboard} [dashboard] on [the|my] {monitor}"]
+examples = ["put the minimal clock on the left screen", "show the system dashboard on monitor 2", "move the periodic table to the laptop screen", "minimal clock on the big screen", "add the earth dashboard to the left screen", "add a periodic table to the left screen", "add the periodic table to the left screen", "add today to monitor 2", "put a system dashboard on the big screen"]
 
 [[command]]
 id = "dashboard.show"
 summary = "Show a dashboard in place of the HUD"
-phrases = ["show [me] [the|my] {dashboard} [dashboard]", "(open|bring up|pull up) [the|my] {dashboard} [dashboard]", "(switch|go) to [the|my] {dashboard} [dashboard]"]
-examples = ["show me the periodic table", "open the earth dashboard", "switch to today", "show me my system", "bring up the minimal clock"]
+phrases = ["show [me] [the|my|a] {dashboard} [dashboard]", "(open|bring up|pull up) [the|my|a] {dashboard} [dashboard]", "(switch|go) to [the|my|a] {dashboard} [dashboard]"]
+examples = ["show me the periodic table", "open the earth dashboard", "switch to today", "show me my system", "bring up the minimal clock", "show me a periodic table", "open the earth"]
 
 [[command]]
 id = "dashboard.back"
@@ -87,7 +87,7 @@ examples = ["go back", "back to the hud", "leave this dashboard"]
 [[command]]
 id = "dashboard.remove"
 summary = "Take a dashboard off a monitor"
-phrases = ["(remove|take) [the] {dashboard} [dashboard] (off|from) [the|my] {monitor}", "(remove|take away|get rid of) [the] {dashboard} [dashboard]"]
+phrases = ["(remove|take) [the|a|my] {dashboard} [dashboard] (off|from) [the|my] {monitor}", "(remove|take away|get rid of) [the|a|my] {dashboard} [dashboard]"]
 examples = ["remove the minimal clock from the left screen", "take the system dashboard off monitor 2", "get rid of the minimal clock", "remove the periodic table"]
 
 [[command]]

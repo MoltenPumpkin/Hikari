@@ -1,9 +1,9 @@
 # Our planet and the solar system today, all worked out offline from the
-# time and where you are.
-name = "Earth and sky"
-description = "The globe with day and night, the Moon, the planets and the world's clocks"
+# time and where you are, with the time around the world beneath.
+name = "Earth"
+description = "The globe with day and night, the Moon, the planets, and the time around the world"
 mode = "fullscreen"
-grid = [24, 14]
+grid = [24, 16]
 
 [[widgets]]
 kind = "header"
@@ -13,29 +13,29 @@ size = [24, 1]
 [[widgets]]
 kind = "globe"
 at = [0, 1]
-size = [11, 11]
-
-[[widgets]]
-kind = "world-clocks"
-at = [0, 12]
-size = [11, 2]
+size = [10, 10]
 
 [[widgets]]
 kind = "earth"
-at = [11, 1]
-size = [7, 6]
+at = [10, 1]
+size = [7, 5]
 
 [[widgets]]
 kind = "moon"
-at = [18, 1]
-size = [6, 6]
+at = [17, 1]
+size = [7, 5]
 
 [[widgets]]
 kind = "solar-system"
-at = [11, 7]
-size = [7, 7]
+at = [10, 6]
+size = [7, 5]
 
 [[widgets]]
 kind = "planets"
-at = [18, 7]
-size = [6, 7]
+at = [17, 6]
+size = [7, 5]
+
+[[widgets]]
+kind = "world-clocks"
+at = [0, 11]
+size = [24, 5]

@@ -375,6 +375,11 @@ pub fn is_filler(w: &str) -> bool {
     )
 }
 
+/// "a", "an" and "the": said or left out, they change nothing a command does.
+pub fn is_article(w: &str) -> bool {
+    matches!(w, "a" | "an" | "the")
+}
+
 /// Words with little weight when a template has them but the speaker left them out.
 pub fn is_light(w: &str) -> bool {
     matches!(

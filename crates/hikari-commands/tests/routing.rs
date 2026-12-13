@@ -11,9 +11,7 @@ impl Lexicon for Names {
         let list: &[&str] = match kind {
             "app" => &["firefox", "terminal", "spotify", "calculator", "steam", "files", "text editor"],
             "theme" => &["hikari", "crimson forge", "arctic", "phosphor"],
-            "dashboard" => {
-                &["minimal clock", "periodic table", "earth and sky", "earth", "today", "system", "main hud"]
-            }
+            "dashboard" => &["minimal clock", "periodic table", "earth", "today", "system", "main hud"],
             "profile" => &["desk", "presenting", "laptop"],
             "monitor" => &[
                 "left screen",
@@ -66,6 +64,49 @@ fn every_example_routes_to_its_command() {
         }
     }
     assert!(failures.is_empty(), "{} of {count} examples failed:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// "A" and "the" are interchangeable, and can be left out: every example
+/// still routes to its command with "the" for "a", "a" for "the", or neither.
+#[test]
+fn articles_change_nothing() {
+    let (router, _) = Router::new(builtin::specs());
+    let mut failures = Vec::new();
+    for spec in router.commands() {
+        for ex in &spec.examples {
+            let words: Vec<&str> = ex.split_whitespace().collect();
+            // "an hour", "half a minute", "to the power of": there the article
+            // is a number or part of a set phrase.
+            let counted = words.windows(2).any(|w| {
+                matches!(w[0], "a" | "an" | "the")
+                    && matches!(w[1], "hour" | "half" | "minute" | "second" | "day" | "week" | "power" | "quarter")
+            });
+            if counted || !words.iter().any(|w| matches!(*w, "a" | "an" | "the")) {
+                continue;
+            }
+            let swapped: Vec<&str> = words
+                .iter()
+                .map(|w| match *w {
+                    "the" => "a",
+                    "a" | "an" => "the",
+                    w => w,
+                })
+                .collect();
+            let without: Vec<&str> = words.iter().copied().filter(|w| !matches!(*w, "a" | "an" | "the")).collect();
+            for variant in [swapped.join(" "), without.join(" ")] {
+                let r = router.route(&variant, &Names);
+                let ok = r.parts.len() == 1
+                    && r.parts[0].best().is_some_and(|m| m.command == spec.id)
+                    && r.parts[0].level(&router.thresholds) == Level::High;
+                if !ok {
+                    let got =
+                        r.parts.iter().filter_map(|p| p.best()).map(|m| format!("{} {:.2}", m.command, m.confidence));
+                    failures.push(format!("{:<18} \"{variant}\" → {}", spec.id, got.collect::<Vec<_>>().join(" | ")));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} variants failed:\n{}", failures.len(), failures.join("\n"));
 }
 
 fn route(text: &str) -> Vec<(String, Level)> {
@@ -192,6 +233,8 @@ fn spotify_leaves_the_media_keys_alone() {
         ("like this song", "spotify.like"),
         ("turn on shuffle", "spotify.shuffle_on"),
         ("stop shuffling", "spotify.shuffle_off"),
+        // What two claps ask for with the HUD showing.
+        ("play Should I Stay or Should I Go - Remastered by The Clash", "spotify.play"),
         ("wake up, daddy's home", "fun.welcome_home"),
         ("Hikari wake up daddy's home", "fun.welcome_home"),
     ] {
