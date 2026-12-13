@@ -2,6 +2,7 @@
 //! monitor, plus identify cards and toasts, all animated together.
 
 use crate::anim::OrbMotion;
+use crate::boot::BootView;
 use crate::clock::{self, ClockText};
 use crate::core_hud::{CoreHud, Link, Model};
 use crate::dashboard::{GridModel, GridView, PipView};
@@ -12,8 +13,8 @@ use crate::overlay::{self, IdentifyView, ToastView};
 use crate::surface;
 use hikari_core::dashboard::{Dashboard, Layout, Mode, Show};
 use hikari_core::ipc::{
-    Caption, FromShell, IdentifyCard, Live, Screen, ShellSetup, Surface, ToShell, Toast, TranscriptLine, VoicePhase,
-    VoiceState,
+    BootScene, Caption, FromShell, IdentifyCard, Live, Screen, ShellSetup, Surface, ToShell, Toast, TranscriptLine,
+    VoicePhase, VoiceState,
 };
 use hikari_core::today::Today;
 use hikari_core::widgets::Data;
@@ -58,6 +59,8 @@ pub struct Preview {
     pub today: Option<Today>,
     /// Show this dashboard in the HUD's place, as "show the …" does.
     pub focus: Option<Dashboard>,
+    /// Play a boot sequence (looping), drawn as the monitor with this id sees it.
+    pub boot: Option<(crate::boot::Timeline, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +87,8 @@ enum Kind {
     Surface(Box<Surface>),
     Identify(IdentifyCard),
     Toast(Toast),
+    /// The boot sequence on one monitor.
+    Boot(Box<Screen>),
 }
 
 struct Win {
@@ -170,6 +175,10 @@ pub struct App {
     sky: Option<Sky>,
     last_sky: Option<Instant>,
     today: Option<Today>,
+    /// The boot sequence playing.
+    boot: Option<BootScene>,
+    /// A dashboard for widgets the boot sequence reveals to draw in.
+    boot_board: Dashboard,
 }
 
 impl App {
@@ -205,9 +214,14 @@ impl App {
             sky: None,
             last_sky: None,
             today: opts.preview.as_ref().and_then(|p| p.today.clone()),
+            boot: None,
+            boot_board: Dashboard::parse("boot", "mode = \"fullscreen\"\ngrid = [1, 1]\n")
+                .map(|(d, _)| d)
+                .unwrap_or_default(),
             opts,
         };
         app.refresh_clock();
+        app.preview_boot();
         app.media.set_media(app.opts.preview.as_ref().and_then(|p| p.media.clone()));
         let task = match app.opts.preview.as_ref().and_then(|p| p.overlay.clone()) {
             Some(PreviewOverlay::Identify(card)) => app.open_overlay(Kind::Identify(card), None),
@@ -246,6 +260,21 @@ impl App {
         }
     }
 
+    /// In a preview, the boot sequence as it would be now (looping).
+    fn preview_boot(&mut self) {
+        let Some((timeline, _)) = self.opts.preview.as_ref().and_then(|p| p.boot.as_ref()) else { return };
+        let started = self.started_ms();
+        let elapsed = unix_ms().saturating_sub(started);
+        let lap = timeline.length_ms + 300 + 900;
+        let lap_start = started + elapsed / lap * lap;
+        self.boot = timeline.scene_at(lap_start, elapsed % lap);
+    }
+
+    /// When the shell started, in ms since the Unix epoch.
+    fn started_ms(&self) -> u64 {
+        unix_ms().saturating_sub(self.started.elapsed().as_millis() as u64)
+    }
+
     fn refresh_clock(&mut self) {
         if let Some(setup) = &self.setup {
             let now = jiff::Timestamp::now().to_zoned_datetime(self.zone.clone());
@@ -274,6 +303,10 @@ impl App {
     /// The surfaces that should be on screen now.
     fn wanted(&self) -> Vec<Surface> {
         let Some(setup) = &self.setup else { return Vec::new() };
+        // The boot sequence covers every monitor; dashboards open after it.
+        if self.boot.is_some() {
+            return Vec::new();
+        }
         let mut v: Vec<Surface> =
             setup.surfaces.iter().filter(|s| s.dashboard.show == Show::Always || self.want_visible).cloned().collect();
         if self.opts.preview.is_some() {
@@ -329,7 +362,63 @@ impl App {
                 tasks.push(self.open_surface(d));
             }
         }
+        tasks.push(self.reconcile_boot());
         Task::batch(tasks)
+    }
+
+    /// The monitors the boot sequence plays on.
+    fn boot_screens(&self) -> Vec<Screen> {
+        let (Some(setup), Some(scene)) = (&self.setup, &self.boot) else { return Vec::new() };
+        if let Some((_, id)) = self.opts.preview.as_ref().and_then(|p| p.boot.as_ref()) {
+            let mut s = setup.surfaces.first().map(|s| s.screen.clone()).into_iter().collect::<Vec<_>>();
+            s.iter_mut().for_each(|s| s.id.clone_from(id));
+            return s;
+        }
+        setup.screens.iter().filter(|s| scene.screens.contains(&s.id)).cloned().collect()
+    }
+
+    /// Open and close the boot sequence's windows.
+    fn reconcile_boot(&mut self) -> Task<Message> {
+        let screens = self.boot_screens();
+        for w in self.windows.values_mut() {
+            if let Kind::Boot(s) = &w.kind {
+                if screens.iter().any(|x| x.id == s.id) {
+                    if !w.close_sent {
+                        w.closing = false;
+                    }
+                } else {
+                    w.closing = true;
+                }
+            }
+        }
+        let mut tasks = Vec::new();
+        for s in screens {
+            let open = self.windows.values().any(|w| matches!(&w.kind, Kind::Boot(b) if b.id == s.id) && !w.close_sent);
+            if !open {
+                tasks.push(self.open_boot(s));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn open_boot(&mut self, s: Screen) -> Task<Message> {
+        let mut settings = self.base_settings();
+        let known = s.width_px > 0;
+        if let Some(p) = &self.opts.preview {
+            settings.decorations = true;
+            settings.level = Level::Normal;
+            settings.size = p.size;
+        } else if known && self.is_x11() {
+            let (at, size) = self.logical(Rect { x: s.x, y: s.y, width: s.width_px, height: s.height_px });
+            settings.position = Position::Specific(at);
+            settings.size = size;
+        } else {
+            settings.fullscreen = true;
+        }
+        tracing::info!("opening the boot sequence on {}", if known { &s.connector } else { "the display" });
+        let (id, open) = window::open(settings);
+        self.windows.insert(id, Win::new(Kind::Boot(Box::new(s))));
+        open.map(Message::Opened)
     }
 
     fn base_settings(&self) -> window::Settings {
@@ -395,7 +484,7 @@ impl App {
         let until = match &kind {
             Kind::Identify(c) => Instant::now() + Duration::from_secs_f32(c.seconds.max(1.0)),
             Kind::Toast(t) => Instant::now() + Duration::from_secs_f32(t.seconds.max(1.0)),
-            Kind::Surface(_) => unreachable!("not an overlay"),
+            Kind::Surface(_) | Kind::Boot(_) => unreachable!("not an overlay"),
         };
         if let Some(p) = &self.opts.preview {
             settings.decorations = true;
@@ -473,6 +562,18 @@ impl App {
     /// Put a freshly opened window in its place.
     fn place(&self, id: window::Id) -> Task<Message> {
         let Some(w) = self.windows.get(&id) else { return Task::none() };
+        if let Kind::Boot(s) = &w.kind {
+            if self.opts.preview.is_some() {
+                return window::gain_focus(id);
+            }
+            // Focus where the voice is, so Esc reaches it.
+            let voice = self.boot.as_ref().is_some_and(|b| b.voice_screen == s.id);
+            let focus = if voice { window::gain_focus(id) } else { Task::none() };
+            if s.width_px > 0 && self.is_x11() {
+                return Task::batch([window::raw_id::<Message>(id).map(move |raw| Message::RawId(id, raw)), focus]);
+            }
+            return Task::batch([window::set_mode(id, window::Mode::Fullscreen), focus]);
+        }
         let Kind::Surface(s) = &w.kind else { return Task::none() };
         if self.opts.preview.is_some() {
             return window::gain_focus(id);
@@ -508,6 +609,14 @@ impl App {
             }
             Message::Opened(id) => self.place(id),
             Message::RawId(id, raw) => {
+                if let Some(Kind::Boot(s)) = self.windows.get(&id).map(|w| &w.kind) {
+                    let screen = (**s).clone();
+                    let place = move || hikari_display::x11::place_fullscreen(raw, &screen);
+                    return Task::perform(
+                        async move { tokio::task::spawn_blocking(place).await.unwrap_or_else(|e| Err(e.to_string())) },
+                        move |r| Message::Placed(id, r),
+                    );
+                }
                 let Some(Kind::Surface(s)) = self.windows.get(&id).map(|w| &w.kind) else { return Task::none() };
                 let d = &s.dashboard;
                 let rect = surface::rect(d, &s.screen, self.scale());
@@ -534,11 +643,16 @@ impl App {
                     Some(Kind::Surface(s)) if s.dashboard.mode == Mode::Fullscreen => {
                         window::set_mode(id, window::Mode::Fullscreen)
                     }
+                    Some(Kind::Boot(_)) => window::set_mode(id, window::Mode::Fullscreen),
                     _ => Task::none(),
                 }
             }
             Message::Placed(_, Ok(())) => Task::none(),
             Message::CloseRequested(id) => match self.windows.get_mut(&id) {
+                Some(w) if matches!(&w.kind, Kind::Boot(_)) => {
+                    self.tell(FromShell::SkipBoot);
+                    Task::none()
+                }
                 Some(w) if !matches!(&w.kind, Kind::Surface(_)) => {
                     w.closing = true;
                     Task::none()
@@ -567,6 +681,11 @@ impl App {
             }) => {
                 if self.opts.preview.is_some() {
                     return iced::exit();
+                }
+                if self.boot.as_ref().is_some_and(|b| b.ending_ms.is_none()) {
+                    // Esc skips the boot sequence.
+                    self.tell(FromShell::SkipBoot);
+                    return Task::none();
                 }
                 self.hide(true)
             }
@@ -652,6 +771,11 @@ impl App {
                 self.today = Some(*t);
                 Task::none()
             }
+            ToShell::Boot(scene) => {
+                let was = self.boot.is_some();
+                self.boot = scene.map(|s| *s);
+                if was != self.boot.is_some() { self.reconcile() } else { Task::none() }
+            }
             ToShell::Quit => iced::exit(),
         }
     }
@@ -667,8 +791,11 @@ impl App {
 
     /// Whether a dashboard on screen has a widget that needs `data`.
     fn shows(&self, data: Data) -> bool {
-        self.shown()
-            .any(|d| d.widgets.iter().any(|w| hikari_core::widgets::find(&w.kind).is_some_and(|i| i.data == data)))
+        let needs = |kind: &str| hikari_core::widgets::find(kind).is_some_and(|i| i.data == data);
+        let boot = self.boot.as_ref().is_some_and(|b| {
+            b.items.iter().any(|i| matches!(&i.show, hikari_core::ipc::BootShow::Widget { kind, .. } if needs(kind)))
+        });
+        boot || self.shown().any(|d| d.widgets.iter().any(|w| needs(&w.kind)))
     }
 
     /// Dashboards with moving widgets (a turning globe, a scanning table).
@@ -706,6 +833,14 @@ impl App {
 
     fn tick(&mut self, dt: f32) -> Task<Message> {
         self.preview_frame();
+        let mut tasks = Vec::new();
+        if self.opts.preview.as_ref().is_some_and(|p| p.boot.is_some()) {
+            let was = self.boot.is_some();
+            self.preview_boot();
+            if was != self.boot.is_some() {
+                tasks.push(self.reconcile());
+            }
+        }
         self.refresh_clock();
         let reduced = self.setup.as_ref().is_some_and(|s| s.ui.reduced_motion);
         self.motion.update(&self.voice, dt, reduced);
@@ -732,7 +867,6 @@ impl App {
         self.refresh_data(now);
         let theme_id = self.setup.as_ref().map(|s| s.theme.id.clone()).unwrap_or_default();
 
-        let mut tasks = Vec::new();
         for (id, w) in &mut self.windows {
             if w.until.is_some_and(|t| now >= t) && self.opts.preview.is_none() {
                 w.closing = true;
@@ -741,6 +875,8 @@ impl App {
             let open_time = match &w.kind {
                 Kind::Surface(s) if s.dashboard.mode == Mode::Fullscreen => 1.1,
                 Kind::Surface(_) => 0.5,
+                // The scene fades itself in and out.
+                Kind::Boot(_) => 0.05,
                 _ => 0.25,
             };
             let speed = match (reduced, w.closing) {
@@ -798,6 +934,7 @@ impl App {
         let overlays = self.windows.values().any(|w| w.until.is_some());
         let demo_loop = self.opts.preview.as_ref().is_some_and(|p| p.voice.is_none());
         let busy = transitioning
+            || self.boot.is_some()
             || self.next_focus.is_some()
             || self.content < 1.0
             || !self.motion.settled(&self.voice)
@@ -939,6 +1076,45 @@ impl App {
                 reveal: w.reveal,
                 background: self.glass(&setup.theme, 1.0),
             }),
+            Kind::Boot(screen) => {
+                let Some(scene) = &self.boot else { return iced::widget::Space::new().into() };
+                let theme = &setup.theme;
+                let widgets = GridModel {
+                    setup,
+                    theme,
+                    dashboard: &self.boot_board,
+                    screen,
+                    clock: &self.clock,
+                    motion: &self.rest_motion,
+                    voice: &self.idle_voice,
+                    voiced: false,
+                    caption: None,
+                    bars: &[],
+                    transcript: &[],
+                    live: None,
+                    reveal: 1.0,
+                    time: self.started.elapsed().as_secs_f32(),
+                    link: self.link,
+                    background: 0.0,
+                    unix: unix_now(),
+                    zone: &self.zone,
+                    sys: self.sampler.as_ref().filter(|s| s.has_readings()),
+                    sky: self.sky.as_ref(),
+                    today: self.today.as_ref(),
+                    pip: false,
+                };
+                fill(BootView {
+                    scene,
+                    screen: &screen.id,
+                    theme,
+                    now_ms: unix_ms(),
+                    time: self.started.elapsed().as_secs_f32(),
+                    motion: &self.motion,
+                    reduced_motion: setup.ui.reduced_motion,
+                    reveal: w.reveal,
+                    widgets: Some(widgets),
+                })
+            }
             Kind::Toast(toast) => fill(ToastView {
                 toast,
                 theme: &setup.theme,
@@ -967,6 +1143,7 @@ impl App {
             Some(Kind::Surface(s)) if s.dashboard.layout != Layout::Core => format!("Hikari · {}", s.dashboard.name),
             Some(Kind::Identify(c)) => format!("Hikari · monitor {}", c.number),
             Some(Kind::Toast(_)) => "Hikari · notice".into(),
+            Some(Kind::Boot(_)) => "Hikari · starting".into(),
             _ => "Hikari".into(),
         }
     }
@@ -975,6 +1152,11 @@ impl App {
 /// A canvas filling its window.
 fn fill<'a, P: canvas::Program<Message> + 'a>(program: P) -> Element<'a, Message> {
     canvas::Canvas::new(program).width(Length::Fill).height(Length::Fill).into()
+}
+
+/// Milliseconds since the Unix epoch.
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Seconds since the Unix epoch.

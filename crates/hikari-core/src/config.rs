@@ -17,7 +17,31 @@ pub struct Config {
     pub spotify: SpotifyConfig,
     pub welcome_home: WelcomeHomeConfig,
     pub today: TodayConfig,
+    pub boot: BootConfig,
 }
+
+/// The boot sequence (`~/.config/hikari/boot.toml`, or the built-in one).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BootConfig {
+    /// When it plays: "startup" (the first time Hikari starts after the
+    /// computer does), "daily" (the first start each day), "always" (every
+    /// time Hikari starts) or "never". `hikari boot --preview` plays it any time.
+    pub when: String,
+    /// Play its sounds.
+    pub sound: bool,
+    /// Speak its words aloud (they are shown either way).
+    pub speak: bool,
+}
+
+impl Default for BootConfig {
+    fn default() -> Self {
+        Self { when: "startup".into(), sound: true, speak: true }
+    }
+}
+
+/// When the boot sequence plays.
+pub const BOOT_WHEN: &[&str] = &["startup", "daily", "always", "never"];
 
 /// The Today dashboard.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -258,6 +282,14 @@ impl Config {
                 warnings.push(format!("hikari.toml: ui.{name} = {value} is out of range; using {clamped}"));
                 *value = clamped;
             }
+        }
+        if !BOOT_WHEN.contains(&self.boot.when.as_str()) {
+            warnings.push(format!(
+                "hikari.toml: boot.when = \"{}\" should be one of {}; using \"startup\"",
+                self.boot.when,
+                BOOT_WHEN.join(", ")
+            ));
+            self.boot.when = "startup".into();
         }
         if let Some(o) = ui.opacity.filter(|o| !(0.0..=1.0).contains(o)) {
             warnings.push(format!("hikari.toml: ui.opacity = {o} must be between 0 and 1; using the theme's"));

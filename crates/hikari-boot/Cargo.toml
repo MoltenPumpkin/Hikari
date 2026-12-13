@@ -1,0 +1,16 @@
+[package]
+name = "hikari-boot"
+description = "Hikari's programmable boot sequence: boot.toml, its validation, conditions and Rhai scripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+rhai.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

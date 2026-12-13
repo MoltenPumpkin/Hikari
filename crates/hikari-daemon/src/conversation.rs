@@ -654,6 +654,17 @@ impl Conversation {
                 self.live_gen.fetch_add(1, Ordering::SeqCst);
                 daemon.set_live(Some(Live { text, suggestions }));
             }
+            // During the boot sequence, "skip" ends it; anything else said
+            // without the wake word is not a request.
+            Event::Heard { text, overheard, answer: false }
+                if daemon.lock().boot.scene.is_some() && (overheard || crate::boot::is_skip(&text)) =>
+            {
+                self.linger_live(daemon);
+                if crate::boot::is_skip(&text) {
+                    crate::boot::skip(daemon);
+                }
+                daemon.set_voice(daemon.rest_voice());
+            }
             Event::Heard { text, overheard: true, answer: false } if daemon.music_on_speakers() => {
                 // With music on the speakers only "Hikari …" counts: this is
                 // most likely the music, and is left out of the transcript.

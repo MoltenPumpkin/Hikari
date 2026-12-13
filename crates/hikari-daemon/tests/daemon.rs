@@ -1,8 +1,8 @@
 //! Runs a real daemon on a temporary socket and talks to it as the CLI and as a UI.
 
 use hikari_core::ipc::{
-    self, FromShell, Hello, PROTOCOL, Reply, Request, Role, ShellStatus, Speaker, ToShell, VoicePhase, VoiceState,
-    Welcome,
+    self, BootAction, FromShell, Hello, PROTOCOL, Reply, Request, Role, ShellStatus, Speaker, ToShell, VoicePhase,
+    VoiceState, Welcome,
 };
 use hikari_core::paths::Paths;
 use hikari_core::profile::{Monitor, SystemProfile};
@@ -106,6 +106,7 @@ async fn cli_and_shell_round_trip() {
     assert!(matches!(next(&mut shell).await, ToShell::Today(_)));
     assert_eq!(next(&mut shell).await, ToShell::Focus(None));
     assert_eq!(next(&mut shell).await, ToShell::Visible(true));
+    assert_eq!(next(&mut shell).await, ToShell::Boot(None));
 
     // Without --no-shell the status would report the UI process; here it is off.
     let Reply::Status(status) = ask(&paths, Request::Status).await else { panic!() };
@@ -115,6 +116,12 @@ async fn cli_and_shell_round_trip() {
 
     // With the UI off, show/hide explain why they cannot work.
     assert!(matches!(ask(&paths, Request::Toggle).await, Reply::Failed(_)));
+
+    // The boot sequence: the built-in one, nothing playing, nothing to skip.
+    let Reply::Boot(boot) = ask(&paths, Request::Boot(BootAction::Status)).await else { panic!() };
+    assert_eq!((boot.source.as_str(), boot.when.as_str(), boot.playing), ("built in", "startup", None));
+    assert!(boot.problems.is_empty(), "{:?}", boot.problems);
+    assert!(matches!(ask(&paths, Request::Boot(BootAction::Skip)).await, Reply::Failed(_)));
 
     let v = VoiceState { phase: VoicePhase::Speaking, speaker: Speaker::Claude, level: 7.0 };
     assert!(matches!(ask(&paths, Request::Voice(v)).await, Reply::Done(_)));
@@ -410,6 +417,113 @@ async fn a_stop_word_silences_everything() {
     assert!(text.contains(r#""type":"hush""#), "{text}");
     // Nothing is said in reply.
     assert!(!text.contains(r#""type":"speak""#), "{text}");
+    ask(&paths, Request::Shutdown).await;
+    handle.await.unwrap().unwrap();
+}
+
+/// The next boot scene, skipping other messages.
+async fn next_boot(stream: &mut UnixStream) -> Option<Box<ipc::BootScene>> {
+    loop {
+        let msg = tokio::time::timeout(Duration::from_secs(8), ipc::read_frame::<_, ToShell>(stream))
+            .await
+            .expect("a boot message in time")
+            .unwrap()
+            .unwrap();
+        if let ToShell::Boot(scene) = msg {
+            return scene;
+        }
+    }
+}
+
+#[tokio::test]
+async fn boot_sequences_play_in_order_and_can_be_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join(".config/hikari");
+    std::fs::create_dir_all(&config).unwrap();
+    // Quiet: no sounds or speech from a test.
+    std::fs::write(config.join("hikari.toml"), "[boot]\nsound = false\nspeak = false\n").unwrap();
+    // A sequence of our own, with a branch, a script and a step on one monitor.
+    std::fs::write(
+        config.join("boot.toml"),
+        r#"name = "Test"
+
+[[step]]
+type = "play_animation"
+name = "glitch"
+duration = 0.2
+
+[[step]]
+type = "if"
+when = "monitor_count == 2"
+
+  [[step.then]]
+  type = "show_text"
+  text = "{greeting}, {name}"
+  monitors = "laptop"
+
+[[step]]
+type = "run_script"
+code = 'show("FROM A SCRIPT", "subtitle"); check("memory");'
+"#,
+    )
+    .unwrap();
+    let (paths, handle) = start(dir.path()).await;
+    let mut shell = ipc::connect(&paths.socket(), Role::Shell).await.unwrap();
+    assert_eq!(next_boot(&mut shell).await, None);
+
+    let Reply::Done(msg) = ask(&paths, Request::Boot(BootAction::Play { example: None })).await else { panic!() };
+    assert_eq!(msg, "playing \"Test\"");
+    let started = next_boot(&mut shell).await.unwrap();
+    assert_eq!(started.screens, ["BOE-1", "GBT-2"]);
+    assert!(started.items.is_empty());
+    let mut last = started;
+    let mut scenes = 0;
+    while let Some(scene) = next_boot(&mut shell).await {
+        last = scene;
+        scenes += 1;
+    }
+    assert!(scenes >= 4, "{scenes}");
+    let shows: Vec<&ipc::BootShow> = last.items.iter().map(|i| &i.show).collect();
+    assert!(matches!(shows[0], ipc::BootShow::Animation { name, .. } if name == "glitch"));
+    // Animations default to every monitor, text to the voice's.
+    assert_eq!(last.items[0].screens, ["BOE-1", "GBT-2"]);
+    let ipc::BootShow::Text { text, .. } = shows[1] else { panic!("{shows:?}") };
+    assert!((text.starts_with("Good ") || text.starts_with("Hello")) && text.ends_with(", Liam"), "{text}");
+    assert_eq!(last.items[1].screens, ["BOE-1"]);
+    assert!(
+        matches!(shows[2], ipc::BootShow::Text { text, style, .. } if text == "FROM A SCRIPT" && style == "subtitle")
+    );
+    assert!(matches!(shows[3], ipc::BootShow::Check { state, .. } if *state != ipc::CheckState::Running));
+    assert!(last.ending_ms.is_some());
+
+    let Reply::Boot(report) = ask(&paths, Request::Boot(BootAction::Status)).await else { panic!() };
+    let (name, _, how) = report.last.unwrap();
+    assert_eq!((name.as_str(), how.as_str()), ("Test", "finished"));
+
+    // A long one, skipped: it ends at once.
+    let Reply::Done(_) = ask(&paths, Request::Boot(BootAction::Play { example: Some("diagnostics".into()) })).await
+    else {
+        panic!()
+    };
+    assert!(next_boot(&mut shell).await.is_some());
+    let t = std::time::Instant::now();
+    ipc::write_frame(&mut shell, &FromShell::SkipBoot).await.unwrap();
+    while next_boot(&mut shell).await.is_some() {}
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    let Reply::Boot(report) = ask(&paths, Request::Boot(BootAction::Status)).await else { panic!() };
+    assert_eq!(report.last.unwrap().2, "skipped");
+
+    // A broken file is refused with its line.
+    std::fs::write(config.join("boot.toml"), "[[step]]\ntype = \"wiat\"\n").unwrap();
+    let Reply::Failed(why) = ask(&paths, Request::Boot(BootAction::Play { example: None })).await else { panic!() };
+    assert!(why.contains("1 error"), "{why}");
+    let Reply::Boot(report) = ask(&paths, Request::Boot(BootAction::Status)).await else { panic!() };
+    assert!(
+        report.problems[0].contains("boot.toml:2: error: unknown step type \"wiat\" (did you mean \"wait\"?)"),
+        "{:?}",
+        report.problems
+    );
+
     ask(&paths, Request::Shutdown).await;
     handle.await.unwrap().unwrap();
 }

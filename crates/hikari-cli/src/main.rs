@@ -1,5 +1,6 @@
 //! `hikari`: the command-line entry point.
 
+mod boot;
 mod control;
 mod doctor;
 mod install;
@@ -86,6 +87,10 @@ enum Command {
         #[arg(long)]
         widgets: bool,
     },
+    /// The boot sequence: whether and when it plays (the default), --preview
+    /// to play it now, --validate to check boot.toml, --skip, --example NAME,
+    /// --variables.
+    Boot(boot::BootArgs),
     /// Spotify: sign in once (login), sign out (logout), or show the account
     /// and devices (status, the default).
     Spotify {
@@ -212,6 +217,7 @@ fn main() -> Result<()> {
             Command::Toggle => control::visibility(&paths, Request::Toggle).await,
             Command::Move { to } => control::simple(&paths, Request::MoveHud(to)).await,
             Command::Monitors { command } => monitors::run(&paths, command).await,
+            Command::Boot(args) => boot::run(&paths, args).await,
             Command::Spotify { command } => spotify::run(&paths, command).await,
             Command::Dashboards { command, widgets } => monitors::dashboards(&paths, command, widgets).await,
             Command::Orb { state, claude, level } => control::orb(&paths, state, claude, level).await,

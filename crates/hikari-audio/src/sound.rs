@@ -48,6 +48,13 @@ pub fn chime(sound: Sound) -> Vec<f32> {
                 gap(&mut v, 160);
             }
         }
+        Sound::Boot => {
+            // A soft rising arpeggio that rings on: C, G, C, E.
+            for (f, ms) in [(523.3, 110), (784.0, 110), (1046.5, 120), (1318.5, 520)] {
+                tone(&mut v, f, ms, 0.17);
+            }
+        }
+        Sound::Blip => tone(&mut v, 1760.0, 45, 0.1),
     }
     gap(&mut v, 30);
     v
@@ -143,7 +150,7 @@ mod tests {
 
     #[test]
     fn chimes_are_short_and_quiet() {
-        for s in [Sound::Wake, Sound::Done, Sound::Error, Sound::Alarm] {
+        for s in [Sound::Wake, Sound::Done, Sound::Error, Sound::Alarm, Sound::Boot] {
             let v = chime(s);
             let secs = v.len() as f32 / CHIME_RATE as f32;
             assert!(secs > 0.1 && secs < 1.5, "{s:?} {secs}");

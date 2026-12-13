@@ -12,6 +12,8 @@ name = "hikari"
 path = "src/main.rs"
 
 [dependencies]
+hikari-boot.workspace = true
+jiff.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 libc.workspace = true

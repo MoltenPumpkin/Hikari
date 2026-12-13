@@ -1,0 +1,44 @@
+# A sequence with a script: what Hikari says depends on the day and the hour.
+# Scripts are Rhai (https://rhai.rs); see docs/boot.md for what they can call.
+name = "Morning"
+description = "The orb on the voice's monitor, rings on the others, and a greeting a script chooses."
+
+[[step]]
+type = "parallel"
+
+  [[step.steps]]
+  type = "play_sound"
+  sound = "boot"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "orb"
+  duration = 2.4
+  monitors = "voice"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "rings"
+  duration = 2.4
+  monitors = "others"
+
+[[step]]
+type = "run_script"
+code = '''
+show(`${greeting}, ${name}`);
+show(date, "subtitle");
+if weekend {
+    speak(`${greeting}, ${name}. It's the weekend; nothing is urgent.`);
+} else if hour < 7 {
+    speak(`You're up early, ${name}. It's ${time}.`);
+} else if time_of_day == "night" {
+    speak(`Burning the midnight oil, ${name}? It's ${time}.`);
+} else {
+    speak(`${greeting}, ${name}. It's ${time}.`);
+}
+if on_battery && battery_percent >= 0 && battery_percent < 30 {
+    show(`BATTERY ${battery_percent}%`, "line");
+    sound("alert");
+}
+wait(1.0);
+'''

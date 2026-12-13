@@ -23,7 +23,8 @@ are ignored and listed by `hikari status`.
 # ~/.config/hikari/hikari.toml
 
 [ui]
-theme = "hikari"          # hikari, crimson-forge, arctic, phosphor, or your own
+theme = "hikari"          # hikari, crimson-forge, arctic, phosphor, nebula, solar,
+                          # sakura, abyss, graphite, or your own
 monitor = "cursor"        # where the HUD opens when no monitor profile says:
                           # cursor (whichever monitor the mouse pointer is on
                           # when the HUD opens), primary, internal, external,
@@ -65,6 +66,16 @@ open_app = true           # open the Spotify app when there's nowhere to play
 enabled = true
 lines = ["Good to have you back. Bringing everything online.", "..."]
 song = "Back in Black by AC/DC"   # played on Spotify after the lines; "" for none
+
+[today]                   # the Today dashboard; see dashboards.md
+online = true             # read Wikipedia's daily feed (headlines, this day in history)
+language = ""             # which Wikipedia ("en", "de", …); empty follows your language
+log = true                # keep a log of your day on this computer, for 14 days
+
+[boot]                    # the boot sequence; see boot.md
+when = "startup"          # startup (first start after the computer does), daily, always or never
+sound = true              # its chime and sounds
+speak = true              # its words aloud (shown either way)
 ```
 
 Changing anything under `[voice]` restarts the speech worker by itself.
@@ -93,7 +104,11 @@ description = "Arctic with a warm core"
 primary = "#ffc27a"
 ```
 
-Then run `hikari theme dusk`. Every token:
+Then run `hikari theme dusk`. The HUD, every dashboard and the boot sequence
+draw with these colours, so a theme changes all of them at once. Built in:
+`hikari`, `crimson-forge`, `arctic`, `phosphor`, `nebula`, `solar`, `sakura`,
+`abyss` and `graphite` (`hikari theme` lists them with a description). Every
+token:
 
 | Key | Meaning |
 |---|---|
@@ -107,6 +122,7 @@ Then run `hikari theme dusk`. Every token:
 | `colors.grid` | Faint guide lines |
 | `colors.warning`, `colors.critical` | Alerts (amber and red by default) |
 | `colors.claude` | Anything Claude is doing or saying |
+| `colors.series` | Optional list of colours for telling categories apart (the periodic table's families, the planets); mixed from the colours above when left out |
 | `fonts.sans`, `fonts.mono` | Font families; `Jost*` and `JetBrains Mono` are bundled, any installed font works |
 
 Colours are `#rgb`, `#rrggbb` or `#rrggbbaa`. A theme with a mistake is skipped

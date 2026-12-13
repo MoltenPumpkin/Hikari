@@ -8,6 +8,7 @@
 //! * [`core_hud`]: the Core HUD layout.
 //! * [`dashboard`]: grid dashboards.
 //! * [`widgets`]: the widgets dashboards are made of, by name.
+//! * [`boot`]: the boot sequence.
 //! * [`overlay`]: identify cards and toasts.
 //! * [`surface`]: where each window goes.
 //! * [`app`]: the `hikari-shell` process: window management, animation and
@@ -15,6 +16,7 @@
 
 pub mod anim;
 pub mod app;
+pub mod boot;
 pub mod clock;
 pub mod core_hud;
 pub mod dashboard;

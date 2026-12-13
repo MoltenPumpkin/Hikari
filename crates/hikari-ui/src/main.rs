@@ -54,6 +54,13 @@ struct Args {
     /// (wake-word), or with Hikari listening (listening).
     #[arg(long, requires = "preview", value_parser = ["wake-word", "listening", "off"])]
     music: Option<String>,
+    /// Preview: play a boot sequence, looping: a built-in one by name
+    /// (default, minimal, diagnostics, morning) or a file.
+    #[arg(long, requires = "preview", value_name = "NAME|FILE")]
+    boot: Option<String>,
+    /// Preview: show the boot sequence as a monitor without the voice sees it.
+    #[arg(long, requires = "boot")]
+    boot_other: bool,
     /// Preview: save a PNG of the window, then exit.
     #[arg(long, requires = "preview", value_name = "FILE")]
     screenshot: Option<PathBuf>,
@@ -152,6 +159,31 @@ fn sample_overlay(kind: &str, setup: &ShellSetup) -> PreviewOverlay {
     }
 }
 
+/// A boot sequence laid out for a preview, and the monitor to show it as.
+fn preview_boot(which: &str, setup: &ShellSetup, other: bool) -> anyhow::Result<(hikari_ui::boot::Timeline, String)> {
+    let path = std::path::Path::new(which);
+    let (text, file) = match hikari_boot::example(which) {
+        Some(t) if !path.is_file() => (t.to_string(), format!("{which}.toml")),
+        _ => (std::fs::read_to_string(path)?, path.display().to_string()),
+    };
+    let widgets: Vec<&str> = hikari_core::widgets::CATALOG.iter().map(|w| w.name).collect();
+    let dir = path.parent().map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
+    let checked = hikari_boot::check(&text, &hikari_boot::Context { file, dir, widgets: &widgets });
+    for p in &checked.problems {
+        eprintln!("{p}");
+    }
+    let ok = checked.ok();
+    let seq = checked.sequence.filter(|_| ok).ok_or_else(|| anyhow::anyhow!("the sequence has errors"))?;
+    let mut vars = hikari_boot::Vars::examples();
+    let name = setup.user_name.split_whitespace().next().unwrap_or("").to_string();
+    if !name.is_empty() {
+        vars.set("name", hikari_boot::Value::Text(name));
+    }
+    let screens = vec!["voice".to_string(), "other".to_string()];
+    let timeline = hikari_ui::boot::Timeline::new(&seq, &vars, screens, "voice".into());
+    Ok((timeline, if other { "other" } else { "voice" }.into()))
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let paths = Paths::from_process_env();
@@ -170,6 +202,10 @@ fn main() -> anyhow::Result<()> {
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("no dashboard called `{name}`"))?,
             ),
+            None => None,
+        };
+        let boot = match &args.boot {
+            Some(which) => Some(preview_boot(which, &setup, args.boot_other)?),
             None => None,
         };
         let now_ms =
@@ -195,6 +231,7 @@ fn main() -> anyhow::Result<()> {
                 }),
                 today: Some(hikari_core::demo::sample_today(now_ms)),
                 focus,
+                boot,
             }),
         }
     } else {

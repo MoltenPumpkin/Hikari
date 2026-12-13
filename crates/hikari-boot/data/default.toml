@@ -1,0 +1,95 @@
+# Hikari's boot sequence. Copy this to ~/.config/hikari/boot.toml to change it
+# (`hikari boot --example default > ~/.config/hikari/boot.toml`); see
+# docs/boot.md for every step type, and check your file with
+# `hikari boot --validate`.
+name = "Hikari"
+description = "The orb assembles on the voice's monitor while the others scan in, a quick self-test, then a greeting."
+
+# A chime, and a grid drawing out on every monitor at once.
+[[step]]
+type = "parallel"
+
+  [[step.steps]]
+  type = "play_sound"
+  sound = "boot"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "grid"
+  duration = 1.2
+  monitors = "all"
+
+# The orb assembles where the voice is; the other monitors show the name.
+[[step]]
+type = "parallel"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "orb"
+  duration = 2.6
+  monitors = "voice"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "logo"
+  duration = 2.6
+  monitors = "others"
+
+  [[step.steps]]
+  type = "typewriter"
+  text = "HIKARI {version} · INITIALISING"
+  speed = 45
+  monitors = "voice"
+
+# A quick self-test, listed on the voice's monitor.
+[[step]]
+type = "run_check"
+check = "display"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "audio"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "network"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "voice"
+monitors = "voice"
+
+# A greeting, longer the first time today.
+[[step]]
+type = "parallel"
+
+  [[step.steps]]
+  type = "show_text"
+  text = "{greeting}, {name}"
+  style = "title"
+  monitors = "voice"
+
+  [[step.steps]]
+  type = "show_text"
+  text = "{date} · {time}"
+  style = "subtitle"
+  monitors = "voice"
+
+  [[step.steps]]
+  type = "if"
+  when = "first_boot_today"
+
+    [[step.steps.then]]
+    type = "speak"
+    text = "{greeting}, {name}. All systems are ready."
+
+    [[step.steps.else]]
+    type = "speak"
+    text = "Welcome back, {name}."
+
+[[step]]
+type = "wait"
+seconds = 0.8

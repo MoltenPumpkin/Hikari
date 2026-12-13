@@ -1,9 +1,34 @@
 # Monitors and dashboards
 
-Hikari can show something on every monitor: the full HUD on one, a clock on
-another, a sidebar down the edge of a third. Each of those is a **dashboard**.
-Which dashboard goes on which monitor is a **profile**, and Hikari picks the
-profile that matches the monitors plugged in.
+Hikari can show something on every monitor: the HUD on one, the periodic
+table on another, this computer's live readings on a third. Each of those is a
+**dashboard**. Which dashboard goes on which monitor is a **profile**, and
+Hikari picks the profile that matches the monitors plugged in.
+
+## The dashboards
+
+| Id | Shows |
+|---|---|
+| `main-hud` | The HUD: the voice orb, the clock and the conversation |
+| `minimal-clock` | A large clock, the date and a ruler of the day |
+| `periodic-table` | All 118 elements by family, with one in detail (the element of the day, then the rest in turn) |
+| `earth` | The Earth turning, with day and night and the Sun and Moon overhead; the season and daylight where you are; the Moon's phase; the planets where they are today and where to look for them tonight; the world's clocks. All worked out offline from the time and your location |
+| `today` | The date, today's headlines, this day in history and what people are reading, from Wikipedia; and your day so far (what you asked, what played, timers and reminders) |
+| `system` | This computer: what it is, and live readings of the processor, memory, graphics, power, network, disks, sensors and the busiest programs, taken once a second while it is on screen |
+
+Each fills the monitor it is on, and draws in the colours of the theme set in
+`hikari.toml` (or its own `theme`). Change the theme and every dashboard
+follows.
+
+To look at one, say "show me the periodic table", "open the earth
+dashboard", "switch to today" or "show me my system", and "go back" for the
+HUD. From a terminal:
+
+```bash
+hikari dashboards                  # what there is, built in and your own
+hikari dashboards show system      # in place of the HUD
+hikari dashboards back
+```
 
 With no profile, Hikari behaves as it always has: the main HUD opens on the
 monitor your mouse pointer is on.
@@ -33,13 +58,13 @@ hikari monitors name 2 big      # now "the big screen" works too
 ```bash
 hikari dashboards                                  # what there is
 hikari monitors assign minimal clock on left       # put one on a monitor
-hikari monitors assign sidebar external
-hikari monitors remove sidebar                     # take one away
+hikari monitors assign system external
+hikari monitors remove system                      # take one away
 hikari monitors clear 2                            # take everything off monitor 2
 ```
 
-By voice: "put the minimal clock on the left screen", "show the sidebar on
-monitor 2", "remove the voice panel", "clear the laptop screen".
+By voice: "put the minimal clock on the left screen", "put the periodic table
+on monitor 2", "remove the system dashboard", "clear the laptop screen".
 
 A dashboard is on one monitor at a time, so putting it somewhere moves it.
 A monitor holds one full-screen dashboard, one docked dashboard per edge and
@@ -90,7 +115,7 @@ A profile picked by hand lasts until the monitors change.
 Only one dashboard shows the live orb and what you say at a time. While the
 HUD is open, that is the full-screen dashboard (the main HUD), on the monitor
 under the pointer when there is a choice, else the primary one. While it is
-hidden, a dashboard that stays up (a sidebar, say) takes over. Other orbs
+hidden, a dashboard that stays up (a sidebar with an orb, say) takes over. Other orbs
 rest. "Switch monitors", "move to the left monitor" and `hikari move` move the
 dashboard with the voice, swapping it with the full-screen dashboard on the
 other monitor; this lasts until the monitors change or you choose a profile.
@@ -110,7 +135,7 @@ monitors = ["laptop", "big"]       # the exact set this profile is for
 
 [profile.dashboards]
 big = "main-hud"                   # one dashboard...
-laptop = ["minimal-clock", "sidebar"]   # ...or several
+laptop = ["system", "sidebar"]     # ...or several (sidebar: one of your own)
 ```
 
 Monitors in a profile can be written any way `hikari monitors` lists:
@@ -122,57 +147,120 @@ when it saves.
 
 Dashboards live in `~/.config/hikari/dashboards/`, one file each; the file
 name is the dashboard's id. A file with the same name as a built-in one
-replaces it. Changes apply as soon as you save.
+replaces it. Changes apply as soon as you save. Removing a dashboard is deleting its file.
+
+A dashboard is a grid with widgets placed on it. The grid is stretched over
+the whole monitor (or the sidebar, panel or window), so the same file fills a
+laptop screen and a 4K monitor alike.
 
 ```toml
-# ~/.config/hikari/dashboards/desk-clock.toml
-name = "Desk clock"
-mode = "windowed"        # fullscreen, sidebar, panel or windowed
-size = 800               # sidebar width, panel height or window width, in logical pixels
+# ~/.config/hikari/dashboards/desk.toml
+name = "Desk"
+description = "The time, this computer and the sky"
+mode = "fullscreen"      # fullscreen, sidebar, panel or windowed
 show = "always"          # with-hud (only while the HUD is open) or always
-theme = "phosphor"       # optional; the HUD's theme otherwise
-orb = true               # whether this dashboard may have the voice
-grid = [4, 3]            # columns and rows
-widgets = [
-  { kind = "clock", at = [0, 0], size = [4, 2] },
-  { kind = "screen", at = [0, 2], size = [4, 1] },
-]
+grid = [12, 8]           # columns and rows
+
+[[widgets]]
+kind = "header"
+at = [0, 0]              # column, row, from 0
+size = [12, 1]           # columns, rows
+
+[[widgets]]
+kind = "clock"
+at = [0, 1]
+size = [6, 3]
+
+[[widgets]]
+kind = "cpu"
+at = [6, 1]
+size = [6, 3]
+
+[[widgets]]
+kind = "globe"
+at = [0, 4]
+size = [6, 4]
+
+[[widgets]]
+kind = "world-clocks"
+at = [6, 4]
+size = [6, 4]
+settings = { cities = "Europe/London, Asia/Tokyo, America/New_York" }
 ```
 
 | Setting | Default | |
 |---|---|---|
-| `name` | the id | What Hikari calls it |
+| `name` | the id | What Hikari calls it, and what "show me the …" answers to |
+| `description` | none | One line for `hikari dashboards` |
 | `mode` | `fullscreen` | `fullscreen` covers the monitor; `sidebar` and `panel` dock to an edge; `windowed` is an ordinary window |
 | `edge` | `right` for sidebars, `bottom` for panels | `left`, `right`, `top` or `bottom` |
-| `size` | 380 (sidebar), 240 (panel), 1280 (window) | Logical pixels; the window is 16:9 |
+| `size` | 380 (sidebar), 240 (panel), 1280 (window) | Pixels on a 1080p monitor, scaled with the monitor; the window is 16:9 |
 | `show` | `with-hud` | `always` keeps it up while the HUD is hidden |
-| `theme` | the HUD's | Any theme id |
+| `theme` | the one in `hikari.toml` | Any theme id |
 | `orb` | `false` | Whether it can have the voice (it also needs an `orb` widget, or `layout = "core"`) |
 | `layout` | `grid` | `core` draws the full HUD instead of widgets |
 | `grid` | `[12, 8]` | Columns and rows |
-| `widgets` | none | `kind`, `at = [column, row]` from 0, and `size = [columns, rows]` (default `[1, 1]`) |
+| `widgets` | none | `kind`, `at = [column, row]`, `size = [columns, rows]` (default `[1, 1]`) and `settings`, for the widgets that take any |
 
-Widgets:
+### Widgets
 
-| Kind | Shows |
+`hikari dashboards --widgets` lists them all with what each shows:
+
+| Group | Widgets |
 |---|---|
-| `clock` | The time, scaled to fill its cell, with seconds or AM/PM beside it |
-| `date` | The date |
-| `greeting` | "Good evening" and your name |
-| `day` | A ruler of the day with a marker at now |
-| `orb` | The voice orb; with room below it, the state, the level bars and the caption |
-| `transcript` | What was said, newest at the bottom |
-| `suggestions` | Commands that match what you are saying |
-| `screen` | The monitor's name, connector and resolution |
+| Time and voice | `clock`, `date`, `greeting`, `day`, `orb`, `transcript`, `suggestions`, `screen`, `header`, `world-clocks` |
+| The elements | `periodic-table`, `element` |
+| The planet and the sky | `globe`, `earth`, `moon`, `solar-system`, `planets` |
+| Today | `today`, `news`, `on-this-day`, `most-read`, `your-day` |
+| This computer | `machine`, `cpu`, `memory`, `storage`, `network`, `sensors`, `power`, `graphics`, `processes` |
 
-The built-in dashboards are `main-hud`, `minimal-clock`, `sidebar` and
-`voice-panel`; their files are in `crates/hikari-core/data/dashboards/` as
-examples. `hikari-shell --preview --dashboard sidebar --size 380x1080` shows
-one without the service (`--overlay identify` or `--overlay toast` shows the
-notices).
+Every widget draws itself in the theme's colours and scales to the cell it is
+given: give a widget more room and it shows more (more cores, more history,
+more headlines). Widgets that need readings (this computer, the sky, today's
+news) only take them while they are on screen.
+
+The built-in dashboards are in `crates/hikari-core/data/dashboards/`, and two
+more to copy are in `crates/hikari-core/data/examples/dashboards/`: a
+`sidebar` that docks to the edge of a screen with the time and a small orb,
+and a `voice-panel` along the bottom. To use one, copy it to
+`~/.config/hikari/dashboards/`.
+
+`hikari-shell --preview --dashboard system` shows a dashboard without the
+service (add `--size 380x1080` for a sidebar, `--theme nebula` for another
+theme, `--overlay identify` or `--overlay toast` for the notices).
 
 Mistakes in a file are listed by `hikari status` and `hikari monitors`, and
-that file is left out until fixed.
+that file is left out until fixed. A widget whose `kind` Hikari does not know,
+or that does not fit the grid, is left out and the rest of the dashboard
+shows.
+
+### Adding a widget to Hikari
+
+For people changing Hikari's code: a widget is a line in
+`crates/hikari-core/src/widgets.rs` (its name, a summary and the data it
+needs) and a file in `crates/hikari-ui/src/widgets/` that draws it, registered
+in that folder's `REGISTRY`. A test checks that the two lists agree. Widgets
+draw with the theme's colours only, so a new widget follows every theme.
+
+### Today's news, and privacy
+
+The `today` dashboard reads Wikipedia's daily feed (headlines, this day in
+history, most read) once a day while one of those widgets is on screen. The
+request names only the date and the language. Your own day comes from a log
+Hikari keeps on this computer for 14 days, in
+`~/.local/state/hikari/day/`. Either can be switched off:
+
+```toml
+# ~/.config/hikari/hikari.toml
+[today]
+online = false     # no Wikipedia; the widgets say so
+log = false        # no log of your day
+language = "de"    # which Wikipedia; empty follows your language
+```
+
+The globe's coastlines come from [Natural Earth](https://www.naturalearthdata.com)
+(public domain). The positions of the Sun, the Moon and the planets are
+worked out on this computer.
 
 ## Limits
 

@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 /// Bumped whenever a message changes shape. Both sides must match.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// Largest frame accepted, to bound memory if a peer misbehaves.
 pub const MAX_FRAME: usize = 4 << 20;
@@ -198,6 +198,34 @@ pub enum Request {
     MoveHud(MoveTarget),
     /// Monitors, dashboards and profiles.
     Monitors(MonitorAction),
+    /// The boot sequence.
+    Boot(BootAction),
+}
+
+/// Something to do with the boot sequence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BootAction {
+    /// Whether one is playing, and the last run's problems.
+    Status,
+    /// Play it now: boot.toml, or the built-in example of this name.
+    Play { example: Option<String> },
+    /// End the one playing.
+    Skip,
+}
+
+/// What `hikari boot` reports.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BootReport {
+    /// The sequence playing now, by name.
+    pub playing: Option<String>,
+    /// Where the sequence comes from: a path, or "built in".
+    pub source: String,
+    /// boot.when
+    pub when: String,
+    /// The last run: name, when it started (ms since the Unix epoch), how it ended.
+    pub last: Option<(String, u64, String)>,
+    /// Problems from checking the file, and from the last run.
+    pub problems: Vec<String>,
 }
 
 /// Something to do with monitors, dashboards or profiles.
@@ -321,6 +349,7 @@ pub enum Reply {
     Answer(Answer),
     Commands(Vec<CommandInfo>),
     Monitors(Box<MonitorsReport>),
+    Boot(Box<BootReport>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -402,6 +431,8 @@ pub enum ToShell {
     Focus(Option<Box<crate::dashboard::Dashboard>>),
     /// The news, history and your day, for the Today widgets.
     Today(Box<crate::today::Today>),
+    /// The boot sequence as it plays; `None` when it has finished.
+    Boot(Option<Box<BootScene>>),
     /// Exit cleanly (the daemon is stopping).
     Quit,
 }
@@ -453,6 +484,59 @@ pub enum FromShell {
     Dismissed,
     /// Something went wrong that the daemon should log.
     Problem(String),
+    /// Esc during the boot sequence.
+    SkipBoot,
+}
+
+/// The boot sequence on screen. The daemon adds to it as the steps run and
+/// sends it whole each time; the shell draws it from the clock, so it moves
+/// smoothly between messages. Times are ms since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BootScene {
+    pub name: String,
+    pub started_ms: u64,
+    /// The monitors it plays on (`Screen::id`); every monitor, normally.
+    pub screens: Vec<String>,
+    /// The monitor with the voice, where steps without `monitors` show.
+    pub voice_screen: String,
+    pub items: Vec<BootItem>,
+    /// When it finished or was skipped; the windows fade out from here.
+    pub ending_ms: Option<u64>,
+    /// Esc and "skip" end it.
+    pub skippable: bool,
+}
+
+/// One thing on screen during the boot sequence.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BootItem {
+    pub at_ms: u64,
+    /// When it goes; `None` stays until the end.
+    pub until_ms: Option<u64>,
+    /// The monitors it shows on (`Screen::id`).
+    pub screens: Vec<String>,
+    pub show: BootShow,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BootShow {
+    /// "orb", "rings", "scan", "grid", "glitch", "logo".
+    Animation { name: String, seconds: f32 },
+    /// `style` is "title", "subtitle", "line" or "caption"; letters a second
+    /// when typed out.
+    Text { text: String, style: String, typewriter: Option<f32> },
+    /// A dashboard widget; `place` is "center", "left", "right", "top",
+    /// "bottom" or "full"; `transition` "fade", "slide", "flicker" or "expand".
+    Widget { kind: String, place: String, transition: String },
+    /// A diagnostics line.
+    Check { label: String, state: CheckState, detail: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckState {
+    Running,
+    Passed,
+    Warning,
+    Failed,
 }
 
 /// What the UI draws with.

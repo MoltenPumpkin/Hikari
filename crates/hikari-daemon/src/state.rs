@@ -61,6 +61,8 @@ pub struct Inner {
     pub today: hikari_core::today::Today,
     /// The day `today.day` is for.
     pub day_date: Option<jiff::civil::Date>,
+    /// The boot sequence.
+    pub boot: crate::boot::BootState,
 }
 
 pub struct Daemon {
@@ -108,6 +110,7 @@ impl Daemon {
             focus: None,
             today: Default::default(),
             day_date: None,
+            boot: Default::default(),
         };
         (inner.monitors, inner.monitors_warnings) = MonitorsConfig::load(&paths.monitors_file());
         crate::layout::remember_screens(&paths, &mut inner, true);
@@ -157,6 +160,7 @@ impl Daemon {
             ToShell::Today(Box::new(inner.today.clone())),
             ToShell::Focus(inner.focus.clone()),
             ToShell::Visible(inner.visible),
+            ToShell::Boot(inner.boot.scene.clone().map(Box::new)),
         ];
         (snapshot, rx)
     }
@@ -226,10 +230,40 @@ impl Daemon {
         self.refresh_setup(&mut inner);
         inner.layout_profile = crate::layout::active_profile(&inner).0.map(|p| p.name.clone());
         drop(inner);
+        self.check_boot_file();
         self.talk.refresh_context(self);
         self.talk.reload_commands(&self.paths.config.join("commands"));
         self.settings.send_modify(|n| *n += 1);
         tracing::info!("reloaded settings, themes and commands");
+    }
+
+    /// Check boot.toml after it changed; say so when it has new errors.
+    fn check_boot_file(&self) {
+        if !crate::boot::file(&self.paths).exists() {
+            self.lock().boot.problems.clear();
+            return;
+        }
+        let (checked, _) = crate::boot::load(&self.paths, None);
+        let problems: Vec<String> = checked.problems.iter().map(ToString::to_string).collect();
+        let mut inner = self.lock();
+        if problems == inner.boot.problems {
+            return;
+        }
+        for p in problems.iter().filter(|p| !inner.boot.problems.contains(p)) {
+            tracing::warn!("boot sequence: {p}");
+        }
+        let errors = checked.errors().count();
+        inner.boot.problems = problems;
+        drop(inner);
+        if errors > 0 {
+            self.broadcast(ToShell::Toast(hikari_core::ipc::Toast {
+                title: "boot.toml has errors".into(),
+                body: format!("{errors} to fix: run `hikari boot --validate`"),
+                screen: None,
+                seconds: 6.0,
+                warning: true,
+            }));
+        }
     }
 
     pub fn set_shell_status(&self, status: ShellStatus) {
@@ -331,7 +365,9 @@ impl Daemon {
     pub fn attending(&self) -> bool {
         let on = {
             let inner = self.lock();
-            inner.visible
+            // During the boot sequence "skip" is heard without the wake word.
+            let booting = inner.boot.scene.as_ref().is_some_and(|s| s.skippable && s.ending_ms.is_none());
+            (inner.visible || booting)
                 && inner.config.voice.enabled
                 && inner.config.voice.listen_while_visible
                 // Music on the speakers would be heard as requests.
@@ -577,6 +613,28 @@ impl Daemon {
                 Ok(crate::layout::Done::Said(text)) => Reply::Done(text),
                 Ok(crate::layout::Done::Report(report)) => Reply::Monitors(report),
                 Err(e) => Reply::Failed(e),
+            },
+            Request::Boot(action) => match action {
+                hikari_core::ipc::BootAction::Status => Reply::Boot(Box::new(crate::boot::report(self))),
+                hikari_core::ipc::BootAction::Play { example } => {
+                    let connected = self.to_shells.receiver_count() > 0;
+                    if let ShellStatus::Off(reason) | ShellStatus::Failed(reason) = self.lock().shell.clone()
+                        && !connected
+                    {
+                        return Reply::Failed(format!("The boot sequence cannot play: {reason}"));
+                    }
+                    match crate::boot::play(self, example.as_deref(), "preview") {
+                        Ok(name) => Reply::Done(format!("playing \"{name}\"")),
+                        Err(e) => Reply::Failed(e),
+                    }
+                }
+                hikari_core::ipc::BootAction::Skip => {
+                    if crate::boot::skip(self) {
+                        Reply::Done("boot sequence skipped".into())
+                    } else {
+                        Reply::Failed("no boot sequence is playing".into())
+                    }
+                }
             },
             Request::MoveHud(target) => match self.move_hud(target) {
                 Ok(name) => Reply::Done(format!("HUD moved to {name}")),

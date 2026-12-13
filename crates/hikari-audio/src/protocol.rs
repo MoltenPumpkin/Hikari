@@ -44,6 +44,10 @@ pub enum Sound {
     Error,
     /// A timer or alarm is ringing; the daemon repeats it until stopped.
     Alarm,
+    /// The boot sequence starts: a rising chord.
+    Boot,
+    /// A tiny tick, for steps in a boot sequence.
+    Blip,
 }
 
 /// What the worker tells the daemon.

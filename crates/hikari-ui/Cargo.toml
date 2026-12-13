@@ -15,6 +15,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 futures.workspace = true
+hikari-boot.workspace = true
 hikari-core.workspace = true
 hikari-display.workspace = true
 hikari-widgets.workspace = true

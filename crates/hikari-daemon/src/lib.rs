@@ -6,6 +6,7 @@
 //! `hikari-shell` UI process and restarts it if it crashes, and answers the
 //! `hikari` CLI over a Unix socket.
 
+pub mod boot;
 pub mod conversation;
 pub mod demo;
 pub mod layout;
@@ -94,6 +95,9 @@ pub async fn run(opts: Options, profile: Option<SystemProfile>) -> anyhow::Resul
         tokio::spawn(hotplug(daemon.clone(), host.clone()));
     }
     tokio::spawn(watch_files(daemon.clone()));
+    if opts.shell {
+        tokio::spawn(boot::at_start(daemon.clone()));
+    }
     daemon.log_day(hikari_core::today::DayKind::Started, "Hikari started");
     if opts.network {
         tokio::spawn(today::keep_feed(daemon.clone()));
@@ -205,8 +209,8 @@ async fn ring_due_items(daemon: Arc<Daemon>) {
 
 /// A cheap fingerprint of the settings files: (path, modified, length).
 fn fingerprint(paths: &Paths) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
-    let mut files = vec![paths.config_file(), paths.monitors_file()];
-    for dir in [paths.themes(), paths.config.join("commands"), paths.dashboards()] {
+    let mut files = vec![paths.config_file(), paths.monitors_file(), boot::file(paths)];
+    for dir in [paths.themes(), paths.config.join("commands"), paths.dashboards(), paths.config.join("scripts")] {
         if let Ok(entries) = std::fs::read_dir(dir) {
             files.extend(entries.flatten().map(|e| e.path()));
         }
@@ -239,8 +243,8 @@ async fn watch_music(daemon: Arc<Daemon>) {
     }
 }
 
-/// Reload when hikari.toml, monitors.toml, a theme, a dashboard or a command
-/// file changes. Polling a few small directories every second costs nothing
+/// Reload when hikari.toml, monitors.toml, boot.toml, a theme, a dashboard, a
+/// script or a command file changes. Polling a few small directories every second costs nothing
 /// measurable and needs no inotify.
 async fn watch_files(daemon: Arc<Daemon>) {
     let mut last = fingerprint(&daemon.paths);

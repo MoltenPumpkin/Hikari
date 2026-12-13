@@ -1,0 +1,26 @@
+# A quick, quiet start: a chime, the name, a hello. About three seconds.
+name = "Minimal"
+description = "A chime, the name drawn on every monitor, and a hello on the voice's monitor."
+
+[[step]]
+type = "parallel"
+
+  [[step.steps]]
+  type = "play_sound"
+  sound = "boot"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "logo"
+  duration = 1.8
+  monitors = "all"
+
+[[step]]
+type = "show_text"
+text = "{greeting}, {name}"
+style = "title"
+monitors = "voice"
+
+[[step]]
+type = "wait"
+seconds = 1.2

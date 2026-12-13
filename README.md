@@ -8,11 +8,13 @@ Hikari runs on any distribution, desktop, display server (X11 or Wayland),
 audio server and GPU. It detects your machine and picks sensible defaults;
 every detected value can be overridden.
 
-> **Status: phase 4 of 9.** Detection, `hikari doctor`, the background
+> **Status: phase 5 of 9.** Detection, `hikari doctor`, the background
 > service, the Core HUD, the voice loop (wake word, speech recognition,
-> spoken replies), dashboards on every monitor with profiles that follow what
-> is plugged in, and the first 96 commands, including Spotify, work today. The boot sequence and
-> the full command library come next.
+> spoken replies), full-screen dashboards on every monitor (the periodic
+> table, the Earth and sky, today, this computer) with profiles that follow
+> what is plugged in, a programmable boot sequence, and the first 96
+> commands, including Spotify, work today. The full command library comes
+> next.
 
 ## Try it
 
@@ -78,10 +80,11 @@ it; next time it opens where your mouse is again.
 
 ### Every monitor
 
-Hikari can put a **dashboard** on each monitor: the full HUD, a big clock, a
-sidebar, a panel along the bottom, or one you design. Say "put the minimal
-clock on the left screen" or "show the sidebar on monitor 2", and "save this
-layout as presenting" to keep it. Layouts are **profiles**: Hikari picks the
+Hikari can put a **dashboard** on each monitor: the full HUD, a big clock,
+the periodic table, the Earth and the solar system today, today's news and
+your day, this computer's live readings, or one you design from widgets.
+Say "show me the periodic table" (and "go back"), "put the system dashboard
+on the left screen", and "save this layout as presenting" to keep it. Layouts are **profiles**: Hikari picks the
 one that matches the monitors plugged in, restores a monitor's layout when it
 comes back, moves its dashboards to the other screens when it goes, and asks
 what to do with a monitor it has never seen. "Identify monitors" puts a big
@@ -92,10 +95,10 @@ number and name on each screen. See [docs/dashboards.md](docs/dashboards.md).
 | `hikari monitors` | Each monitor, the names it answers to (`left`, `laptop`, `2`, …) and what it shows |
 | `hikari monitors identify` | A big number and name on every screen for a few seconds |
 | `hikari monitors assign minimal clock on left` | Put a dashboard on a monitor (saved in the profile in use) |
-| `hikari monitors remove sidebar` / `clear 2` | Take a dashboard away, or everything off a monitor |
+| `hikari monitors remove system` / `clear 2` | Take a dashboard away, or everything off a monitor |
 | `hikari monitors save presenting` / `profile desk` / `profile auto` | Save the layout as a profile, use one by hand, or go back to choosing automatically |
 | `hikari monitors name 2 big` | Give a monitor a name to call it by |
-| `hikari dashboards` | The dashboards there are, built in and your own |
+| `hikari dashboards` | The dashboards there are, built in and your own; `show NAME` / `back` to look at one in the HUD's place; `--widgets` for what a dashboard can hold |
 
 | Command | What it does |
 |---|---|
@@ -104,6 +107,7 @@ number and name on each screen. See [docs/dashboards.md](docs/dashboards.md).
 | `hikari show` / `hide` / `toggle` | Show or hide the HUD; `show` and `toggle` start Hikari if needed |
 | `hikari move` | Move the HUD to the next monitor; or `left`, `right`, `here` (under the mouse), `laptop`, `external`, or a number counting from the left (X11); a full-screen dashboard on that monitor swaps places with it |
 | `hikari theme` | List themes; `hikari theme arctic` switches and saves (`--session` to not save) |
+| `hikari boot` | The boot sequence: when it plays and how it went; `--preview` to play it now, `--validate` to check your `boot.toml`, `--skip` |
 | `hikari demo` | A 20-second run through every orb state |
 | `hikari orb listening` | Set the orb by hand: `idle`, `listening`, `thinking`, `speaking`; add `--claude` for Claude's colour |
 | `hikari caption "text"` | Show text under the orb (`--heard` for a transcript, no text to clear) |
@@ -121,9 +125,22 @@ turns violet whenever Claude is the one thinking or speaking.
 `hikari-shell --preview` opens the HUD in a normal window without the service,
 looping the demo. Add `--theme phosphor`, `--state thinking --claude`,
 `--conversation` for a sample transcript, `--music wake-word` for the
-now-playing panel, `--dashboard sidebar --size 380x1080`
-for another dashboard, `--overlay identify` or `--overlay toast` for the
+now-playing panel, `--dashboard periodic-table` for another dashboard,
+`--boot default` for the boot sequence, `--overlay identify` or `--overlay toast` for the
 notices, or `--screenshot hud.png` to save an image.
+
+## The boot sequence
+
+When Hikari starts with your computer, it plays a short boot sequence: a
+chime, a grid drawing out on every monitor, the orb assembling where the
+voice is, a quick self-test of the display, audio, network and voice, and a
+greeting. Press Esc or say "skip" to skip it. The sequence is a file,
+`~/.config/hikari/boot.toml`, made of steps (animations, sounds, speech, text,
+widgets, checks, commands, waits, conditions and Rhai scripts) that can run
+in order or together and aim at chosen monitors. `hikari boot --example
+diagnostics` prints one of the examples to start from, `hikari boot --preview`
+plays it, and `hikari boot --validate` points at any mistake by line. See
+[docs/boot.md](docs/boot.md).
 
 ## Talk to Hikari
 
@@ -272,6 +289,8 @@ See [docs/configuration.md](docs/configuration.md).
 | `hikari-intents` | Understanding requests: normalising speech, slots (durations, times, units, places, maths), fuzzy phrase matching, splitting one sentence into several commands |
 | `hikari-commands` | The built-in commands, their handlers, and timers, alarms and reminders |
 | `hikari-audio` | `hikari-voice`: microphone and speaker, the wake word, recognition and speech |
+| `hikari-widgets` | Data for the dashboards: the 118 elements, the Sun, Moon and planets for any moment, the Earth's outline, and this computer's live readings |
+| `hikari-boot` | The boot sequence: reading and checking `boot.toml`, templates, conditions and sandboxed Rhai scripts |
 | `hikari-daemon` | `hikarid`: the background service; holds the conversation, supervises the UI and the speech worker and restarts them if they stop |
 | `hikari-ui` | `hikari-shell`: a window per dashboard, the HUD and dashboard widgets, the orb, identify cards and notices |
 | `hikari-cli` | The `hikari` command |
@@ -281,7 +300,7 @@ The service, UI and CLI talk over a Unix socket in `$XDG_RUNTIME_DIR/hikari/`
 that only your user can open. Logs rotate daily in `~/.local/state/hikari/`
 and a week is kept.
 
-More crates (llm, boot, widgets) arrive in later phases.
+The Claude fallback (`hikari-llm`) arrives in a later phase.
 
 ## License
 

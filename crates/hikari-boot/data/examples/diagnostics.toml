@@ -1,0 +1,118 @@
+# A full self-test with readings beside it: every check, the processor and
+# memory on the voice's monitor, a scan on the others, and a report at the end.
+name = "Diagnostics"
+description = "Every self-test, live readings beside them, scans on the other monitors, and a spoken report."
+
+[[step]]
+type = "parallel"
+
+  [[step.steps]]
+  type = "play_sound"
+  sound = "boot"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "glitch"
+  duration = 0.6
+  monitors = "all"
+
+[[step]]
+type = "parallel"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "scan"
+  duration = 6.0
+  monitors = "others"
+
+  [[step.steps]]
+  type = "play_animation"
+  name = "rings"
+  duration = 3.0
+  monitors = "voice"
+
+  [[step.steps]]
+  type = "typewriter"
+  text = "RUNNING DIAGNOSTICS ON {hostname}"
+  speed = 50
+  monitors = "voice"
+
+  [[step.steps]]
+  type = "reveal_widget"
+  widget = "cpu"
+  place = "right"
+  transition = "expand"
+  monitors = "voice"
+
+  [[step.steps]]
+  type = "reveal_widget"
+  widget = "memory"
+  place = "left"
+  transition = "slide"
+  monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "display"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "memory"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "disk"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "temperature"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "battery"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "audio"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "microphone"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "voice"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "network"
+monitors = "voice"
+
+[[step]]
+type = "run_check"
+check = "internet"
+monitors = "voice"
+
+[[step]]
+type = "if"
+when = "on_battery && battery_percent < 20"
+
+  [[step.then]]
+  type = "speak"
+  text = "Diagnostics complete. The battery is at {battery.percent} percent; you may want the charger."
+
+  [[step.else]]
+  type = "speak"
+  text = "Diagnostics complete. All systems nominal."
+
+[[step]]
+type = "wait"
+seconds = 1.0
