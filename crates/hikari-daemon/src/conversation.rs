@@ -395,6 +395,11 @@ impl Conversation {
             match level {
                 Level::High if !spec.confirm => {
                     let r = self.commands.run(router, &spec, &best).await;
+                    if r.ok && (starts_music(&spec.id) || spec.id == "media.pause") {
+                        // Count it as music now, not once it is heard: Hikari
+                        // shouldn't go back to listening openly meanwhile.
+                        daemon.expect_music(spec.id != "media.pause");
+                    }
                     self.apply(daemon, &r.effects, out);
                     if r.effects.contains(&Effect::Repeat) {
                         out.repeat = true;
@@ -736,7 +741,7 @@ impl Conversation {
                 }
             }
             Event::Speaking { .. } => {
-                daemon.duck();
+                daemon.duck_for_speech();
                 daemon.set_voice(VoiceState { phase: VoicePhase::Speaking, ..Default::default() });
             }
             Event::Spoke { id, interrupted } => {
@@ -775,6 +780,11 @@ impl Conversation {
             }
         }
     }
+}
+
+/// Commands that set music playing.
+fn starts_music(command: &str) -> bool {
+    matches!(command, "media.play" | "media.next" | "media.previous" | "spotify.play" | "spotify.liked")
 }
 
 fn load_router(dir: &std::path::Path) -> (Router, Vec<String>) {

@@ -26,18 +26,21 @@ socket can as easily have speakers plugged into it, so Hikari doesn't guess.
 | Every request needs "Hikari" first, even with the HUD shown | Without it, lyrics would be taken for requests |
 | Anything heard without "Hikari" is ignored and left out of the transcript | Even a lyric that sounds like a command |
 | The wake word gets stricter (`voice.music_wake_sensitivity`, 0.45 instead of 0.65) | Fewer false wakes from singing |
-| The music goes down to a low murmur (`voice.duck_music`) from the moment you say "Hikari" until it has answered | So it hears you, and you hear it |
+| The music goes down (`voice.duck_music`) from the moment you say "Hikari", comes up a little while Hikari answers (`voice.duck_music_speaking`), and goes straight back up when it has finished | So it hears you, you hear it, and the music never disappears |
+| After a request Hikari doesn't keep listening: the gate shuts at once. Say "Hikari" again for the next one | So the music isn't taken for another request |
+| A request that starts music ("play…", "next song") counts as music at once, before any player says so | So Hikari doesn't start listening openly while the song begins |
 
-The music comes back up about a second after Hikari finishes. Hikari only turns
+Only a question (a confirmation, or a bare "Hikari" answered with "Yes?")
+keeps the gate open for your answer. Hikari only turns
 down the streams playing at that moment and only puts back a volume nobody has
 changed meanwhile; if there's no mixer it pauses the players instead and
 resumes them afterwards. It never leaves the music down for more than a minute.
 
 `duck_music` is on the mixer's scale, which is steeper than it looks: each
-step down takes off more than the last. 0.15 (the default) keeps the music
-quietly audible; 0.2 is a little louder, 0.1 is all but silent, and 0.3 is
-still clearly there. Set it to `1.0` to never turn the music down, or `0.0` to
-pause instead.
+step down takes off more than the last. 0.4 (the default) is about 24 dB down:
+clearly lower, still easy to hear. 0.6, the level while Hikari speaks, is about
+13 dB down; 0.2 is quiet and 0.1 all but silent. Set `duck_music` to `1.0` to
+never turn the music down, or `0.0` to pause instead.
 
 Turning music down needs `pactl` (with PipeWire's PulseAudio server or
 PulseAudio itself; `hikari doctor` checks for it). Without it Hikari pauses the

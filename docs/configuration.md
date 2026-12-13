@@ -46,8 +46,8 @@ wake_sensitivity = 0.65   # 0 (strict, fewer false wakes) to 1 (eager)
 stt_model = "auto"        # or a folder in ~/.local/share/hikari/voice/stt
 tts_voice = "auto"        # alan (British man, the default), or ryan, northern, alba;
                           # get others with scripts/get-voice.sh --voice NAME
-speech_rate = 1.15        # 0.5 to 2; 1 is the voice's own pace
-sentence_pause_ms = 150   # the pause between sentences
+speech_rate = 1.3         # 0.5 to 2; 1 is the voice's own pace
+sentence_pause_ms = 220   # the pause between sentences
 speak_replies = true      # false: show replies without speaking them
 end_silence_ms = 800      # the pause that ends a request
 listen_while_visible = true # while the HUD is shown, hear requests without "Hikari"
@@ -55,7 +55,8 @@ max_request_s = 12        # the longest request
 answer_window_s = 6       # how long a yes/no question waits without the wake word
 unload_after_s = 300      # free the recogniser's memory after this long idle (0: keep it)
 threads = 0               # threads for the speech models; 0 picks for your CPU
-duck_music = 0.15         # music volume while Hikari listens or speaks (mixer scale: 0.2 quiet, 0.1 silent); 1.0: leave it, 0.0: pause it
+duck_music = 0.4          # music volume while Hikari listens (mixer scale: 0.5 a little down, 0.2 quiet, 0.1 silent); 1.0: leave it, 0.0: pause it
+duck_music_speaking = 0.6 # music volume while Hikari speaks; back to normal as soon as it finishes
 music_wake_sensitivity = 0.45 # the wake word while music plays on the speakers
 double_clap = true        # two claps wake Hikari, like saying its name (HUD hidden)
 double_clap_visible = "play Should I Stay or Should I Go - Remastered by The Clash"
@@ -66,6 +67,7 @@ enabled = true
 client_id = ""            # set by `hikari spotify login`; only needed here to share one
 device = "auto"           # auto, or part of a device's name ("kitchen", "phone")
 open_app = true           # open the Spotify app when there's nowhere to play
+hide_app = true           # ...and minimise its window as soon as it appears (X11)
 
 [welcome_home]            # say "wake up, daddy's home"
 enabled = true

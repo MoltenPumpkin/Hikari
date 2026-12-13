@@ -708,6 +708,9 @@ impl Spotify {
         if !config.open_app || !open_app() {
             return Err(Error::NoDevice);
         }
+        if config.hide_app {
+            keep_hidden(self.device_wait + HIDE_AFTER_PLAY);
+        }
         let until = tokio::time::Instant::now() + self.device_wait;
         while tokio::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(1000)).await;
@@ -754,7 +757,11 @@ impl Spotify {
             self.call("PUT", "/v1/me/player", Some(json!({ "device_ids": [device.id], "play": false }))).await?;
         }
         let path = format!("/v1/me/player/play?device_id={}", encode(&device.id));
-        self.call("PUT", &path, Some(body)).await?;
+        let played = self.call("PUT", &path, Some(body)).await;
+        // If the app was started to play this, keep it hidden a moment
+        // longer (it can show itself again as it loads), then stop.
+        hide_until_at_most(std::time::Instant::now() + HIDE_AFTER_PLAY);
+        played?;
         Ok(device)
     }
 
@@ -857,6 +864,66 @@ fn hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
+/// How long, after the music starts, a Spotify window that Hikari opened is
+/// still minimised as it appears.
+const HIDE_AFTER_PLAY: Duration = Duration::from_secs(5);
+
+/// Until when Spotify's windows are minimised as soon as they appear; `None`
+/// while nothing is being hidden.
+static HIDE_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Whether a window is the Spotify app's. It sets its class late, so a
+/// classless window titled "Spotify…" counts too (a browser tab has a class).
+pub fn is_spotify_window(w: &crate::apps::windows::Win) -> bool {
+    let class = w.class.to_lowercase();
+    class == "spotify"
+        || (class.is_empty() && w.title.starts_with("Spotify"))
+        || w.pid.and_then(crate::apps::windows::exe_name).is_some_and(|e| e == "spotify")
+}
+
+/// Minimise Spotify's windows as they appear, for `for_`: Hikari starts the
+/// app only to have something to play on, not to show it.
+fn keep_hidden(for_: Duration) {
+    let until = std::time::Instant::now() + for_;
+    let mut slot = HIDE_UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let running = slot.is_some();
+    *slot = Some(until);
+    drop(slot);
+    if running {
+        return;
+    }
+    std::thread::spawn(|| {
+        loop {
+            {
+                let mut slot = HIDE_UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if slot.is_none_or(|t| std::time::Instant::now() >= t) {
+                    *slot = None;
+                    return;
+                }
+            }
+            match crate::apps::windows::minimize(is_spotify_window) {
+                Ok(0) => {}
+                Ok(n) => tracing::debug!("minimised {n} Spotify window(s)"),
+                Err(e) => {
+                    // Not X11: nothing to be done about the window.
+                    tracing::debug!("can't keep Spotify hidden: {e}");
+                    *HIDE_UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    });
+}
+
+/// Stop hiding by `at` at the latest, if hiding at all.
+fn hide_until_at_most(at: std::time::Instant) {
+    let mut slot = HIDE_UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(t) = slot.as_mut() {
+        *t = (*t).min(at);
+    }
+}
+
 /// Start the Spotify desktop app, however it was installed. True if it started.
 fn open_app() -> bool {
     if crate::util::which("spotify").is_some() {
@@ -876,6 +943,18 @@ fn open_app() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spotify_windows() {
+        use crate::apps::windows::Win;
+        let win = |class: &str, title: &str| Win { id: 1, class: class.into(), title: title.into(), pid: None };
+        assert!(is_spotify_window(&win("Spotify", "Spotify Premium")));
+        assert!(is_spotify_window(&win("spotify", "Queen - Bohemian Rhapsody")));
+        // It names its window before it sets its class.
+        assert!(is_spotify_window(&win("", "Spotify Free")));
+        assert!(!is_spotify_window(&win("firefox", "Spotify - Web Player")));
+        assert!(!is_spotify_window(&win("", "Untitled")));
+    }
 
     #[test]
     fn kinds_from_phrases() {

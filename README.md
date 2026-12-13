@@ -200,8 +200,8 @@ The speech engine is [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): a
 small keyword spotter listens for "Hikari", Silero VAD hears when you stop
 speaking, [Moonshine](https://github.com/usefulsensors/moonshine) transcribes
 the request, and a [Piper](https://github.com/rhasspy/piper) voice replies:
-a British man by default, a little faster than the voice's own pace, with
-short pauses between sentences (`voice.tts_voice`, `voice.speech_rate` and
+a British man by default, about a third faster than the voice's own pace,
+with brief pauses between sentences (`voice.tts_voice`, `voice.speech_rate` and
 `voice.sentence_pause_ms`; `scripts/get-voice.sh --voice ryan` adds an
 American man, `--voice alba` the earlier Scottish woman).
 The recogniser loads the moment the wake word fires, while you are still

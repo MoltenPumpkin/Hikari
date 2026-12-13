@@ -78,11 +78,14 @@ pub struct SpotifyConfig {
     pub device: String,
     /// Start the Spotify app when no device is available to play on.
     pub open_app: bool,
+    /// Keep the app's window out of sight when Hikari starts it: it is
+    /// minimised as soon as it appears (X11 only), and the music just starts.
+    pub hide_app: bool,
 }
 
 impl Default for SpotifyConfig {
     fn default() -> Self {
-        Self { enabled: true, client_id: String::new(), device: "auto".into(), open_app: true }
+        Self { enabled: true, client_id: String::new(), device: "auto".into(), open_app: true, hide_app: true }
     }
 }
 
@@ -195,11 +198,14 @@ pub struct VoiceConfig {
     pub unload_after_s: u32,
     /// Threads for the speech models (0 picks for this CPU).
     pub threads: u32,
-    /// While Hikari listens or answers, music on the speakers is turned down
-    /// to this share of its volume. The mixer's scale is steep: 0.2 is about
-    /// 42 dB down, 0.15 about 49 dB and 0.1 about 60 dB (inaudible). 1 leaves
-    /// it alone, 0 pauses it.
+    /// While Hikari listens, music on the speakers is turned down to this
+    /// share of its volume. The mixer's scale is steep: 0.5 is about 18 dB
+    /// down, 0.4 about 24 dB, 0.2 about 42 dB and 0.1 about 60 dB
+    /// (inaudible). 1 leaves it alone, 0 pauses it.
     pub duck_music: f32,
+    /// The music's share of its volume while Hikari speaks: a little louder
+    /// than while it listens. It goes back up as soon as Hikari finishes.
+    pub duck_music_speaking: f32,
     /// The wake word's sensitivity while music plays on the speakers, lower
     /// than usual so a lyric is less likely to wake Hikari.
     pub music_wake_sensitivity: f32,
@@ -220,15 +226,16 @@ impl Default for VoiceConfig {
             listen_while_visible: true,
             stt_model: "auto".into(),
             tts_voice: "auto".into(),
-            speech_rate: 1.15,
-            sentence_pause_ms: 150,
+            speech_rate: 1.3,
+            sentence_pause_ms: 220,
             speak_replies: true,
             end_silence_ms: 800,
             max_request_s: 12.0,
             answer_window_s: 6.0,
             unload_after_s: 300,
             threads: 0,
-            duck_music: 0.15,
+            duck_music: 0.4,
+            duck_music_speaking: 0.6,
             music_wake_sensitivity: 0.45,
             double_clap: true,
             double_clap_visible: "play Should I Stay or Should I Go - Remastered by The Clash".into(),
@@ -313,6 +320,7 @@ impl Config {
             ("max_request_s", &mut v.max_request_s, 3.0, 60.0),
             ("answer_window_s", &mut v.answer_window_s, 2.0, 30.0),
             ("duck_music", &mut v.duck_music, 0.0, 1.0),
+            ("duck_music_speaking", &mut v.duck_music_speaking, 0.0, 1.0),
             ("music_wake_sensitivity", &mut v.music_wake_sensitivity, 0.0, 1.0),
         ] {
             if !(lo..=hi).contains(value) {

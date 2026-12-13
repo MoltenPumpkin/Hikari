@@ -49,7 +49,10 @@ alone, and asks Spotify for a fresh token by itself when one runs out.
 3. Otherwise this computer, if the Spotify app is open.
 4. Otherwise any other computer, then any device (phone, speaker).
 5. If nothing is open at all, Hikari starts the Spotify app (installed as a
-   package, Flatpak or Snap) and plays there once it is ready.
+   package, Flatpak or Snap) and plays there once it is ready. The app's
+   window is minimised the moment it appears, so the music just starts (on
+   X11; it may flash up for an instant first). `hide_app = false` leaves it
+   on screen.
 
 ## Settings
 
@@ -58,4 +61,5 @@ alone, and asks Spotify for a fresh token by itself when one runs out.
 enabled = true
 device = "auto"     # or part of a device's name: "kitchen", "phone"
 open_app = true     # open the Spotify app when there's nowhere to play
+hide_app = true     # ...and keep its window minimised
 ```

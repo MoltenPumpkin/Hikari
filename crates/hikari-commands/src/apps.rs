@@ -256,7 +256,7 @@ pub mod windows {
 
     use super::App;
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, Window};
+    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, MapState, Window};
     use x11rb::rust_connection::RustConnection;
 
     x11rb::atom_manager! {
@@ -266,6 +266,7 @@ pub mod windows {
             _NET_ACTIVE_WINDOW,
             _NET_WM_PID,
             _NET_WM_NAME,
+            WM_CHANGE_STATE,
             WM_CLASS,
             UTF8_STRING,
         }
@@ -319,7 +320,8 @@ pub mod windows {
         Ok(out)
     }
 
-    fn exe_name(pid: u32) -> Option<String> {
+    /// The file name of a process's program, lowercased.
+    pub fn exe_name(pid: u32) -> Option<String> {
         let p = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
         Some(p.file_name()?.to_string_lossy().to_lowercase())
     }
@@ -355,6 +357,29 @@ pub mod windows {
             send(&conn, root, w.id, a._NET_CLOSE_WINDOW, [0, 2, 0, 0, 0])?;
         }
         Ok(wins.len())
+    }
+
+    /// Minimise every window on screen that `pick` chooses; returns how many.
+    pub fn minimize(pick: impl Fn(&Win) -> bool) -> Result<usize, String> {
+        let wins: Vec<Win> = list()?.into_iter().filter(|w| pick(w)).collect();
+        if wins.is_empty() {
+            return Ok(0);
+        }
+        let (conn, root, a) = connect()?;
+        let mut n = 0;
+        for w in &wins {
+            let shown = conn
+                .get_window_attributes(w.id)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some_and(|r| r.map_state == MapState::VIEWABLE);
+            if shown {
+                // ICCCM: ask the window manager to iconify it (IconicState).
+                send(&conn, root, w.id, a.WM_CHANGE_STATE, [3, 0, 0, 0, 0])?;
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     /// Bring the first window of `app` to the front; false if it has none.

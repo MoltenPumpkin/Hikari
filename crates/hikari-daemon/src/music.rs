@@ -7,7 +7,8 @@
 //!   again. Where the sound goes isn't trusted: a headphone socket can as
 //!   easily have speakers in it.
 //! - The wake word gets stricter while music plays.
-//! - When Hikari listens or answers, the music is turned down and then back up.
+//! - When Hikari listens the music is turned down, while it speaks it comes up
+//!   a little, and as soon as it has finished it goes back to where it was.
 //! - The now-playing panel and its levels go to the shell.
 
 use crate::sound_server;
@@ -22,8 +23,12 @@ const LOUD: f32 = 0.3;
 const SUSTAIN: Duration = Duration::from_millis(1500);
 /// How long music counts as playing after it goes quiet (pauses between songs).
 const HANGOVER: Duration = Duration::from_secs(4);
-/// How long after Hikari finishes before the music comes back up.
-const UNDUCK_AFTER: Duration = Duration::from_millis(1200);
+/// How long after Hikari finishes before the music comes back up: hardly at
+/// all, only so a turn that follows straight on keeps it down.
+const UNDUCK_AFTER: Duration = Duration::from_millis(150);
+/// How long music counts as playing after a command starts it, before any
+/// player reports it.
+const EXPECTED: Duration = Duration::from_secs(6);
 /// The longest the music stays down, whatever happens.
 const DUCK_AT_MOST: Duration = Duration::from_secs(60);
 
@@ -108,10 +113,17 @@ pub struct MusicState {
     pub media: Option<Media>,
     /// A player says it is playing.
     pub players_playing: bool,
+    /// A command just started music: it counts as playing until then.
+    pub expected_until: Option<Instant>,
     pub speakers: Loudness,
     pub guard: MusicGuard,
     pub ducked: Option<Ducked>,
+    /// Set while the music is meant to be down (from the moment it is asked).
     pub duck_since: Option<Instant>,
+    /// The share of its volume the music is meant to be at while down.
+    pub duck_share: f32,
+    /// Down because Hikari listens (the gate is open), not because it speaks.
+    pub duck_listening: bool,
     /// Bumped on every duck, so a late "bring it back up" from an earlier
     /// turn does nothing.
     pub duck_gen: u64,
@@ -131,7 +143,8 @@ impl MusicState {
             Some(Ducked::Volumes(_)) => self.speakers.heard_music(),
             None => false,
         };
-        self.players_playing || self.speakers.playing(now) || ducked
+        let expected = self.expected_until.is_some_and(|t| now < t);
+        self.players_playing || self.speakers.playing(now) || ducked || expected
     }
 
     /// What the players say now. A player that was playing and stopped ends
@@ -155,6 +168,13 @@ impl Daemon {
         self.lock().music.guard == MusicGuard::WakeWordOnly
     }
 
+    /// A command started music (`on`): treat it as playing straight away; or
+    /// paused it: stop doing that.
+    pub fn expect_music(self: &Arc<Self>, on: bool) {
+        self.lock().music.expected_until = on.then(|| Instant::now() + EXPECTED);
+        self.sync_music();
+    }
+
     /// Once a second: what the players are doing, and act on it.
     pub async fn music_tick(self: &Arc<Self>) {
         let enabled = self.lock().config.voice.enabled;
@@ -169,7 +189,7 @@ impl Daemon {
             let mut inner = self.lock();
             let m = &mut inner.music;
             m.set_players_playing(any_playing || snapshot.as_ref().is_some_and(|(p, _)| p.status == "Playing"));
-            let ducked = m.ducked.is_some();
+            let ducked = m.duck_since.is_some() && m.duck_listening;
             let guard = m.guard;
             let media = snapshot.and_then(|(p, d)| {
                 Some(Media {
@@ -293,47 +313,78 @@ impl Daemon {
         }
     }
 
-    /// Turn the music down while Hikari listens or answers.
+    /// Turn the music down while Hikari listens.
     pub fn duck(self: &Arc<Self>) {
-        let (share, r#gen) = {
+        let share = self.lock().config.voice.duck_music;
+        self.duck_to(share, true);
+    }
+
+    /// While Hikari speaks the music comes up a little from where it was
+    /// while it listened (or goes down that far, if it wasn't down).
+    pub fn duck_for_speech(self: &Arc<Self>) {
+        let share = self.lock().config.voice.duck_music_speaking;
+        self.duck_to(share, false);
+    }
+
+    fn duck_to(self: &Arc<Self>, share: f32, listening: bool) {
+        let r#gen = {
             let mut inner = self.lock();
             if inner.music.guard != MusicGuard::WakeWordOnly {
                 return;
             }
-            inner.music.duck_gen += 1;
-            if inner.music.ducked.is_some() {
-                return;
-            }
-            inner.music.duck_since = Some(Instant::now());
-            (inner.config.voice.duck_music, inner.music.duck_gen)
+            let m = &mut inner.music;
+            m.duck_gen += 1;
+            m.duck_share = share;
+            m.duck_listening = listening;
+            m.duck_since.get_or_insert_with(Instant::now);
+            let r#gen = m.duck_gen;
+            self.show_gate(&mut inner, listening);
+            r#gen
         };
-        if share >= 0.99 {
-            return;
-        }
         let me = self.clone();
         tokio::spawn(async move {
-            let ducked = if share <= 0.01 { None } else { duck_streams(share).await };
-            let ducked = match ducked {
-                Some(d) => d,
-                // No mixer to turn down (or asked to pause): pause the players.
-                None => Ducked::Paused(me.talk.commands.pause_players().await),
-            };
-            tracing::debug!("music down: {ducked:?}");
-            {
-                let mut inner = me.lock();
-                inner.music.ducked = Some(ducked);
-                if let Some(m) = inner.music.media.as_mut() {
-                    m.ducked = true;
-                    let m = m.clone();
-                    me.broadcast(ToShell::Media(Some(m)));
-                }
-            }
+            me.apply_duck().await;
             // Never leave it down for long.
             tokio::time::sleep(DUCK_AT_MOST).await;
             if me.lock().music.duck_gen == r#gen {
                 me.unduck_now().await;
             }
         });
+    }
+
+    /// The gate on the now-playing panel: open while Hikari listens.
+    fn show_gate(&self, inner: &mut crate::state::Inner, open: bool) {
+        if let Some(m) = inner.music.media.as_mut().filter(|m| m.ducked != open) {
+            m.ducked = open;
+            let m = m.clone();
+            self.broadcast(ToShell::Media(Some(m)));
+        }
+    }
+
+    /// Bring the music to the share asked for: turn the streams down (or
+    /// pause the players) the first time, after that only change how far.
+    async fn apply_duck(self: &Arc<Self>) {
+        let _one = DUCKING.lock().await;
+        let (share, ducked) = {
+            let inner = self.lock();
+            if inner.music.duck_since.is_none() {
+                // Brought back up meanwhile.
+                return;
+            }
+            (inner.music.duck_share, inner.music.ducked.clone())
+        };
+        let ducked = match ducked {
+            None if share >= 0.99 => return,
+            None => match if share <= 0.01 { None } else { duck_streams(share).await } {
+                Some(d) => d,
+                // No mixer to turn down (or asked to pause): pause the players.
+                None => Ducked::Paused(self.talk.commands.pause_players().await),
+            },
+            Some(Ducked::Volumes(list)) => Ducked::Volumes(restep(list, share).await),
+            Some(paused) => paused,
+        };
+        tracing::debug!("music down: {ducked:?}");
+        self.lock().music.ducked = Some(ducked);
     }
 
     /// Bring the music back up shortly, unless Hikari is busy again by then.
@@ -366,15 +417,12 @@ impl Daemon {
 
     /// Put the music back as it was.
     pub async fn unduck_now(self: &Arc<Self>) {
+        let _one = DUCKING.lock().await;
         let ducked = {
             let mut inner = self.lock();
             inner.music.duck_since = None;
             inner.music.speakers.touch(Instant::now());
-            if let Some(m) = inner.music.media.as_mut().filter(|m| m.ducked) {
-                m.ducked = false;
-                let m = m.clone();
-                self.broadcast(ToShell::Media(Some(m)));
-            }
+            self.show_gate(&mut inner, false);
             inner.music.ducked.take()
         };
         tracing::debug!("music back up: {ducked:?}");
@@ -394,6 +442,31 @@ impl Daemon {
             None => {}
         }
     }
+}
+
+/// One change to the music's volume at a time.
+static DUCKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Move streams already turned down to `share` of their volume before,
+/// leaving any whose volume someone else changed meanwhile.
+async fn restep(list: Vec<(u32, Vec<u32>, Vec<u32>)>, share: f32) -> Vec<(u32, Vec<u32>, Vec<u32>)> {
+    let now = sound_server::streams().await.unwrap_or_default();
+    let mut out = Vec::with_capacity(list.len());
+    for (index, before, set) in list {
+        let want = scaled(&before, share);
+        let ours = now.iter().any(|s| s.index == index && untouched(&s.volume, &set));
+        if ours && want != set {
+            match sound_server::set_volume(index, &want).await {
+                Ok(()) => {
+                    out.push((index, before, want));
+                    continue;
+                }
+                Err(e) => tracing::debug!("couldn't move stream {index}: {e}"),
+            }
+        }
+        out.push((index, before, set));
+    }
+    out
 }
 
 /// Turn every playing stream down to `share`; `None` if there is nothing to
@@ -491,6 +564,24 @@ mod tests {
         }
         m.speakers.feed(0.0, false, at(3200));
         assert!(m.music(at(5000)));
+    }
+
+    #[test]
+    fn music_counts_as_soon_as_a_command_starts_it() {
+        let t0 = Instant::now();
+        let mut m = MusicState::default();
+        assert!(!m.music(t0));
+        m.expected_until = Some(t0 + EXPECTED);
+        assert!(m.music(t0 + Duration::from_secs(1)), "before any player says so");
+        assert!(!m.music(t0 + EXPECTED + Duration::from_millis(1)), "unless nothing ever played");
+    }
+
+    #[test]
+    fn louder_while_speaking_than_listening() {
+        let v = hikari_core::config::VoiceConfig::default();
+        assert!(v.duck_music < v.duck_music_speaking && v.duck_music_speaking < 1.0);
+        // Turned down, but still clearly heard (no more than 25 dB down).
+        assert!(60.0 * v.duck_music.log10() > -25.0);
     }
 
     #[test]
