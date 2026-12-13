@@ -245,20 +245,26 @@ fn main_loop(
     voice: Option<&Voice>,
 ) {
     let mut stt_warned = false;
+    let mut last_tick = Instant::now();
     loop {
-        let input = match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(i) => i,
-            Err(RecvTimeoutError::Timeout) => {
-                // The recogniser stays loaded while listening openly.
-                let attending = ears.as_deref().is_some_and(|e| e.attend);
-                if let Some(s) = stt.as_deref_mut()
-                    && !attending
-                    && s.tick(Instant::now())
-                {
-                    eprintln!("hikari-voice: unloaded the speech recognition model after sitting idle");
-                }
-                continue;
+        let input = rx.recv_timeout(Duration::from_secs(1));
+        // Once a second, unload the recogniser if it has sat idle. Audio
+        // arrives every 32 ms, so this cannot wait for a quiet moment.
+        let now = Instant::now();
+        if now.duration_since(last_tick) >= Duration::from_secs(1) {
+            last_tick = now;
+            // It stays loaded while listening openly or recording a request.
+            let busy = ears.as_deref().is_some_and(|e| e.attend || e.is_listening());
+            if let Some(s) = stt.as_deref_mut()
+                && !busy
+                && s.tick(now)
+            {
+                eprintln!("hikari-voice: unloaded the speech recognition model after sitting idle");
             }
+        }
+        let input = match input {
+            Ok(i) => i,
+            Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         match input {
@@ -377,6 +383,9 @@ fn main_loop(
                                         audio.len() as f32 / MIC_RATE as f32,
                                         t.elapsed().as_millis()
                                     );
+                                    // After the wake word, the recording may begin with its last sound.
+                                    let text =
+                                        if !open && !answer { crate::models::strip_wake_tail(&text) } else { text };
                                     let overheard = open && !crate::models::begins_with_wake_word(&text);
                                     let _ = events.send(Event::Heard { text, answer, overheard });
                                 }

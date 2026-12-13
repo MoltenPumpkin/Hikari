@@ -52,6 +52,17 @@ max_request_s = 12        # the longest request
 answer_window_s = 6       # how long a yes/no question waits without the wake word
 unload_after_s = 300      # free the recogniser's memory after this long idle (0: keep it)
 threads = 0               # threads for the speech models; 0 picks for your CPU
+
+[spotify]
+enabled = true
+client_id = ""            # set by `hikari spotify login`; only needed here to share one
+device = "auto"           # auto, or part of a device's name ("kitchen", "phone")
+open_app = true           # open the Spotify app when there's nowhere to play
+
+[welcome_home]            # say "wake up, daddy's home"
+enabled = true
+lines = ["Good to have you back. Bringing everything online.", "..."]
+song = "Back in Black by AC/DC"   # played on Spotify after the lines; "" for none
 ```
 
 Changing anything under `[voice]` restarts the speech worker by itself.

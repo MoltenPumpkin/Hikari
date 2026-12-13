@@ -4,6 +4,7 @@ mod control;
 mod doctor;
 mod install;
 mod monitors;
+mod spotify;
 mod style;
 mod talk;
 
@@ -78,6 +79,12 @@ enum Command {
     },
     /// List the dashboards that can go on a monitor.
     Dashboards,
+    /// Spotify: sign in once (login), sign out (logout), or show the account
+    /// and devices (status, the default).
+    Spotify {
+        #[command(subcommand)]
+        command: Option<spotify::SpotifyCommand>,
+    },
     /// Tell Hikari something, as if said after "Hikari": `hikari say what time is it`.
     Say {
         /// The words.
@@ -198,6 +205,7 @@ fn main() -> Result<()> {
             Command::Toggle => control::visibility(&paths, Request::Toggle).await,
             Command::Move { to } => control::simple(&paths, Request::MoveHud(to)).await,
             Command::Monitors { command } => monitors::run(&paths, command).await,
+            Command::Spotify { command } => spotify::run(&paths, command).await,
             Command::Dashboards => {
                 monitors::dashboards(&paths);
                 Ok(())

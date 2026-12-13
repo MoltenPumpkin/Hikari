@@ -42,3 +42,9 @@ id = "fun.fact"
 summary = "Share an interesting fact"
 phrases = ["tell me a [fun|random|cool|interesting] fact", "(give|tell) me [a] random fact", "(teach|tell) me something (new|interesting)", "(fun|random) fact", "did you know something"]
 examples = ["tell me a fact", "tell me a fun fact", "teach me something new", "random fact"]
+
+[[command]]
+id = "fun.welcome_home"
+summary = "A welcome home, with a song (try it)"
+phrases = ["wake up (daddy|dad|mommy|mummy|mom|mum|mama|papa) [is] home", "wake up (daddy|dad|mommy|mom|mum) is back"]
+examples = ["wake up daddy's home", "wake up, daddy's home", "wake up dad's home", "wake up daddy is home"]

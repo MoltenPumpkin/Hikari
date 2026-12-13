@@ -14,6 +14,59 @@ use toml::Table;
 pub struct Config {
     pub ui: UiConfig,
     pub voice: VoiceConfig,
+    pub spotify: SpotifyConfig,
+    pub welcome_home: WelcomeHomeConfig,
+}
+
+/// Playing music on Spotify by voice (needs Spotify Premium and a one-time
+/// `hikari spotify login`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotifyConfig {
+    pub enabled: bool,
+    /// The Client ID of your app at developer.spotify.com. `hikari spotify
+    /// login` asks for it and remembers it, so this is optional.
+    pub client_id: String,
+    /// Where to play: "auto" (what is already playing, else this computer,
+    /// else any device), or part of a device's name, such as "kitchen".
+    pub device: String,
+    /// Start the Spotify app when no device is available to play on.
+    pub open_app: bool,
+}
+
+impl Default for SpotifyConfig {
+    fn default() -> Self {
+        Self { enabled: true, client_id: String::new(), device: "auto".into(), open_app: true }
+    }
+}
+
+/// The "wake up, daddy's home" greeting.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WelcomeHomeConfig {
+    pub enabled: bool,
+    /// What Hikari says, line by line.
+    pub lines: Vec<String>,
+    /// The song to play on Spotify afterwards, as you would ask for it
+    /// ("Song by Artist") or a Spotify link; empty plays nothing.
+    pub song: String,
+}
+
+impl Default for WelcomeHomeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            lines: [
+                "Good to have you back. Bringing everything online.",
+                "Displays awake. Voice link clear. Every system is green.",
+                "I kept the lights warm while you were out.",
+                "And something to walk in to.",
+            ]
+            .map(String::from)
+            .to_vec(),
+            song: "Back in Black by AC/DC".into(),
+        }
+    }
 }
 
 /// How the HUD looks and behaves.

@@ -369,7 +369,7 @@ fn draw_transcript(f: &mut Frame, m: &GridModel<'_>, b: Rectangle, u: f32, fade:
     let meta_h = 16.0 * u;
     let gap = 12.0 * u;
     let mut entries: Vec<(String, Rgba, String, Rgba, bool)> = Vec::new();
-    if let Some(live) = m.live {
+    if let Some(live) = m.live.filter(|l| !l.text.is_empty()) {
         entries.push(("YOU · NOW".into(), c.secondary, live.text.clone(), c.text, true));
     }
     for line in m.transcript.iter().rev() {

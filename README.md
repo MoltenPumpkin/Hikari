@@ -11,7 +11,7 @@ every detected value can be overridden.
 > **Status: phase 4 of 9.** Detection, `hikari doctor`, the background
 > service, the Core HUD, the voice loop (wake word, speech recognition,
 > spoken replies), dashboards on every monitor with profiles that follow what
-> is plugged in, and the first 89 commands work today. The boot sequence and
+> is plugged in, and the first 96 commands, including Spotify, work today. The boot sequence and
 > the full command library come next.
 
 ## Try it
@@ -156,11 +156,12 @@ nothing you say leaves it.
 | `hikari hush` | Stop talking and silence alarms |
 | `hikari commands` | Every command with example phrases (`hikari commands timer` to filter) |
 | `hikari mics` | List microphones, for `voice.microphone` |
+| `hikari spotify login` | Connect Spotify once, so "play …" plays anything (`hikari spotify` shows the account and devices) |
 | `hikari voice` | Load every speech model and report how long each takes (`--mic` for a live microphone test showing the level, the wake word and what was heard; `--transcribe file.wav`; `--speak "text"`) |
 
-The 89 built-in commands cover the time and date, time zones, timers, alarms,
+The 96 built-in commands cover the time and date, time zones, timers, alarms,
 reminders, a stopwatch, arithmetic and unit conversion, volume and the
-microphone, media playback, screen brightness, battery, CPU, memory, disk and
+microphone, media playback, Spotify, screen brightness, battery, CPU, memory, disk and
 temperature, opening, closing and switching apps, network status, power
 actions, themes, the HUD, and the dashboards on your monitors. Add your own, which can run programs, in
 `~/.config/hikari/commands/`; see [docs/commands.md](docs/commands.md).
@@ -171,7 +172,10 @@ speaking, [Moonshine](https://github.com/usefulsensors/moonshine) transcribes
 the request, and a [Piper](https://github.com/rhasspy/piper) voice replies.
 The recogniser loads the moment the wake word fires, while you are still
 talking (your words are buffered meanwhile), stays loaded while the HUD is
-shown, and unloads after five idle minutes. The speech engine runs in its own process, `hikari-voice`, which the
+shown, and unloads after five idle minutes. Each clip is levelled and padded
+before it is transcribed, so soft first sounds ("mute", "minimize") come
+through, and the command matcher accepts words that sound like the ones it
+expects ("moot" or "mood" for "mute", "mike" for "mic"). The speech engine runs in its own process, `hikari-voice`, which the
 service restarts if it ever stops.
 
 ### Themes
@@ -203,6 +207,22 @@ dashboard that stays up (`show = "always"`) redraws at the idle frame rate.
 With the HUD showing, the parts of the orb that are not moving are cached and the window redraws at 20 frames per second
 when idle (10 on battery), 60 only while something changes. The frame rates
 are configurable.
+
+### Spotify
+
+Ask for any song, artist, album or playlist by name:
+
+> Hikari, play Back in Black by AC/DC.
+> Hikari, play the album Random Access Memories.
+> Hikari, play my workout playlist. Then: shuffle on, like this song, queue Mr. Brightside.
+
+This needs Spotify Premium (Spotify only lets apps start music on Premium) and
+a one-time `hikari spotify login`, which walks you through making a free
+Client ID at developer.spotify.com and signing in in your browser. Music plays
+wherever Spotify is already playing, else on this computer (Hikari opens the
+Spotify app if needed), else on your phone or speaker. Pause, next, previous
+and "what's playing" work with any player without signing in. See
+[docs/spotify.md](docs/spotify.md).
 
 ## What Hikari detects
 

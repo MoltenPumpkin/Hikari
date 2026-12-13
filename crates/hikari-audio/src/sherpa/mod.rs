@@ -140,7 +140,10 @@ impl Kws {
         c.model_config.transducer.decoder = s.path(&files.decoder);
         c.model_config.transducer.joiner = s.path(&files.joiner);
         c.model_config.tokens = s.path(&files.tokens);
-        c.model_config.num_threads = threads(threads_.min(2));
+        // One thread: the model is tiny and runs every 32 ms, and a second
+        // thread would spin between calls, costing far more than it saves.
+        let _ = threads_;
+        c.model_config.num_threads = 1;
         c.model_config.provider = s.add("cpu");
         c.max_active_paths = 4;
         c.num_trailing_blanks = 1;
@@ -348,6 +351,7 @@ impl Recognizer for Stt {
             if stream.is_null() {
                 return Err("could not start recognition".into());
             }
+            let samples = crate::engine::prepare(samples);
             lib.SherpaOnnxAcceptWaveformOffline(stream, 16_000, samples.as_ptr(), samples.len() as i32);
             lib.SherpaOnnxDecodeOfflineStream(self.rec, stream);
             let r = lib.SherpaOnnxGetOfflineStreamResult(stream);

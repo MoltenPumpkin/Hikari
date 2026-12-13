@@ -411,7 +411,7 @@ fn draw_transcript(f: &mut Frame, m: &Model<'_>, l: &Layout, fade: f32) {
     // Lay out from the bottom up: the live line, then the newest lines.
     let mut y = bottom;
     let mut entries: Vec<(String, Rgba, String, Rgba, bool)> = Vec::new();
-    if let Some(live) = m.live {
+    if let Some(live) = m.live.filter(|l| !l.text.is_empty()) {
         entries.push(("YOU · NOW".into(), c.secondary, live.text.clone(), c.text, true));
     }
     for line in m.transcript.iter().rev() {

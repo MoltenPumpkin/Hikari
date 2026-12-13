@@ -29,3 +29,76 @@ id = "media.now"
 summary = "Say what's playing"
 phrases = ["what is playing [now|right now]", "what (song|track) is (this|playing)", "who (is this|sings this|is singing)", "what am i listening to", "name this (song|track)", "what is this song", "what is this"]
 examples = ["what's playing", "what song is this", "who sings this", "what am I listening to"]
+
+# Spotify: ask for anything by name. Needs Spotify Premium and a one-time
+# `hikari spotify login`; pausing and skipping above work without it.
+
+[[command]]
+id = "spotify.play"
+summary = "Play a song, artist, album or playlist on Spotify"
+phrases = [
+  "play {query:text}",
+  "play {query:text} on spotify",
+  "put on {query:text}",
+  "(listen to|i want to hear|let me hear) {query:text}",
+  "(spotify|on spotify) play {query:text}",
+  "play the (song|track|single) {query:text}",
+  "play [the] (song|track) called {query:text}",
+  "play [some] (songs|music|tracks|stuff) by {query:text}",
+  "play [the] artist {query:text}",
+  "play (something|anything) by {query:text}",
+  "play [the] album {query:text}",
+  "play the {query:text} album",
+  "play [my|the] playlist [called] {query:text}",
+  "play [my|the] {query:text} playlist",
+]
+examples = [
+  "play back in black by ac dc",
+  "play daft punk",
+  "put on bohemian rhapsody",
+  "play one more time on spotify",
+  "play the song yellow by coldplay",
+  "play some music by queen",
+  "play the album thriller",
+  "play the abbey road album",
+  "play my workout playlist",
+  "play the playlist chill vibes",
+]
+
+[[command]]
+id = "spotify.liked"
+summary = "Play your Liked Songs on Spotify, shuffled"
+phrases = [
+  "play my (liked|saved|favorite|favourite) (songs|music|tracks)",
+  "play my (library|favorites|favourites|likes)",
+  "play (something|some music) from my (library|liked songs)",
+]
+examples = ["play my liked songs", "play my favorites", "play something from my library"]
+
+[[command]]
+id = "spotify.queue"
+summary = "Add a song to the Spotify queue"
+phrases = ["(queue|queue up) {query:text}", "add {query:text} to [the|my] queue", "put {query:text} in [the] queue"]
+examples = ["queue mr brightside", "add yellow by coldplay to the queue", "queue up bohemian rhapsody"]
+
+[[command]]
+id = "spotify.like"
+summary = "Save the song that's playing to your Liked Songs"
+phrases = [
+  "(like|save|heart|love) this (song|track)",
+  "add this (song|track) to my (liked songs|library|favorites|favourites|likes)",
+  "i (like|love) this (song|track)",
+]
+examples = ["like this song", "save this track", "add this song to my liked songs"]
+
+[[command]]
+id = "spotify.shuffle_on"
+summary = "Turn shuffle on in Spotify"
+phrases = ["(turn|switch) on shuffle", "(turn|switch) shuffle on", "shuffle on", "shuffle [my|the] (music|songs|playlist|queue)", "shuffle"]
+examples = ["shuffle on", "turn on shuffle", "shuffle my music"]
+
+[[command]]
+id = "spotify.shuffle_off"
+summary = "Turn shuffle off in Spotify"
+phrases = ["(turn|switch) off shuffle", "(turn|switch) shuffle off", "shuffle off", "stop shuffling", "play in order"]
+examples = ["shuffle off", "turn off shuffle", "stop shuffling"]

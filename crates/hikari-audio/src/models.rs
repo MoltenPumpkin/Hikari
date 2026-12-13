@@ -75,6 +75,27 @@ pub fn begins_with_wake_word(text: &str) -> bool {
     })
 }
 
+/// Drop the tail of "Hikari" from the start of a request heard after it
+/// ("ri, mute the sound" → "mute the sound"). The recording starts a little
+/// before the word's estimated end, so its last sound is sometimes caught.
+pub fn strip_wake_tail(text: &str) -> String {
+    const TAILS: &[&str] = &["ri", "re", "ree", "rie", "rhee", "kari", "cari", "curry", "ari", "hikari"];
+    let trimmed = text.trim_start();
+    let Some((first, rest)) = trimmed.split_once(char::is_whitespace) else { return text.to_string() };
+    let word: String = first.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
+    if TAILS.contains(&word.as_str()) && rest.chars().any(char::is_alphanumeric) {
+        let rest = rest.trim_start();
+        let mut c = rest.chars();
+        // Keep the sentence capitalised, as the recogniser wrote it.
+        match (first.chars().next().is_some_and(char::is_uppercase), c.next()) {
+            (true, Some(f)) => f.to_uppercase().chain(c).collect(),
+            _ => rest.to_string(),
+        }
+    } else {
+        text.to_string()
+    }
+}
+
 fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -347,6 +368,17 @@ mod tests {
         for n in names {
             std::fs::write(dir.join(n), "x").unwrap();
         }
+    }
+
+    #[test]
+    fn wake_word_tails() {
+        assert_eq!(strip_wake_tail("Ri, mute the sound."), "Mute the sound.");
+        assert_eq!(strip_wake_tail("re music"), "music");
+        assert_eq!(strip_wake_tail("Kari. Minimize."), "Minimize.");
+        assert_eq!(strip_wake_tail("Mute."), "Mute.");
+        assert_eq!(strip_wake_tail("Carry on"), "Carry on");
+        assert_eq!(strip_wake_tail("Re."), "Re.");
+        assert_eq!(strip_wake_tail("read the time"), "read the time");
     }
 
     #[test]

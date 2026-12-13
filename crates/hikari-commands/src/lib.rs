@@ -14,6 +14,7 @@ pub mod login;
 pub mod media;
 pub mod schedule;
 pub mod speech;
+pub mod spotify;
 pub mod system;
 pub mod util;
 
@@ -41,6 +42,8 @@ pub enum Effect {
     Stop,
     /// Say the last answer again.
     Repeat,
+    /// Once the reply has been spoken, play this on Spotify ("Song by Artist").
+    PlayAfterSpeaking(String),
 }
 
 /// The result of a command.
@@ -91,6 +94,8 @@ pub struct Context {
     pub monitor_names: std::collections::BTreeMap<String, String>,
     /// Names of the saved monitor profiles.
     pub profiles: Vec<String>,
+    pub spotify: hikari_core::config::SpotifyConfig,
+    pub welcome_home: hikari_core::config::WelcomeHomeConfig,
 }
 
 impl Context {
@@ -103,6 +108,8 @@ impl Context {
             screens: Vec::new(),
             monitor_names: Default::default(),
             profiles: Vec::new(),
+            spotify: Default::default(),
+            welcome_home: Default::default(),
         }
     }
 }
@@ -114,6 +121,7 @@ pub struct Commands {
     apps: RwLock<Arc<apps::Index>>,
     ctx: RwLock<Context>,
     rng: Mutex<(util::Rng, usize)>,
+    pub spotify: spotify::Spotify,
 }
 
 /// Names for slots that depend on this machine: installed apps and themes.
@@ -169,6 +177,12 @@ impl Lexicon for Names {
 
 impl Commands {
     pub fn new(schedule: Arc<Schedule>, ctx: Context) -> Self {
+        let token_file = hikari_core::paths::Paths::from_process_env().state.join("spotify.json");
+        Self::with_spotify(schedule, ctx.clone(), spotify::Spotify::new(token_file, ctx.spotify))
+    }
+
+    /// With a Spotify client of your own (for tests).
+    pub fn with_spotify(schedule: Arc<Schedule>, ctx: Context, spotify: spotify::Spotify) -> Self {
         Self {
             schedule,
             buses: bus::Buses::default(),
@@ -176,10 +190,14 @@ impl Commands {
             apps: RwLock::new(Arc::new(apps::Index::load(&apps::dirs()))),
             ctx: RwLock::new(ctx),
             rng: Mutex::new((util::Rng::new(), usize::MAX)),
+            spotify,
         }
     }
 
     pub fn set_context(&self, ctx: Context) {
+        if ctx.spotify != self.spotify.config() {
+            self.spotify.set_config(ctx.spotify.clone());
+        }
         *self.ctx.write().unwrap_or_else(|e| e.into_inner()) = ctx;
     }
 
@@ -204,6 +222,17 @@ impl Commands {
         )
         .await
         .map(|_| ())
+    }
+
+    fn spotify_on(&self, ctx: &Context) -> Result<(), String> {
+        if ctx.spotify.enabled { Ok(()) } else { Err("Spotify is turned off in hikari.toml".into()) }
+    }
+
+    /// Find and play something on Spotify; returns what to say.
+    pub async fn play_song(&self, said: &str, want: spotify::Want) -> Result<String, String> {
+        self.spotify_on(&self.ctx())?;
+        let item = self.spotify.find(said, want).await.map_err(|e| e.to_string())?;
+        self.spotify.play(&item).await.map_err(|e| e.to_string())
     }
 
     /// Re-read the installed apps (after installing or removing one).
@@ -633,6 +662,43 @@ impl Commands {
                     }
                     None => Response::say(format!("{} is open, but I can't see what's loaded.", p.identity)),
                 }
+            }
+
+            // ---- spotify ----
+            "spotify.play" => {
+                let said = text("query").ok_or("what should I play?")?;
+                Response::say(self.play_song(&said, spotify::want_from(&m.phrase, &said)).await?)
+            }
+            "spotify.queue" => {
+                self.spotify_on(&ctx)?;
+                let said = text("query").ok_or("what should I add?")?;
+                let item = self.spotify.find(&said, spotify::Want::Track).await.map_err(|e| e.to_string())?;
+                Response::say(self.spotify.queue(&item).await.map_err(|e| e.to_string())?)
+            }
+            "spotify.liked" => {
+                self.spotify_on(&ctx)?;
+                Response::say(self.spotify.play_liked().await.map_err(|e| e.to_string())?)
+            }
+            "spotify.like" => {
+                self.spotify_on(&ctx)?;
+                Response::say(self.spotify.like_current().await.map_err(|e| e.to_string())?)
+            }
+            "spotify.shuffle_on" | "spotify.shuffle_off" => {
+                self.spotify_on(&ctx)?;
+                let on = handler == "spotify.shuffle_on";
+                Response::say(self.spotify.shuffle(on).await.map_err(|e| e.to_string())?)
+            }
+            "fun.welcome_home" => {
+                let w = &ctx.welcome_home;
+                if !w.enabled {
+                    return Err("that greeting is turned off".into());
+                }
+                let lines: Vec<&str> = w.lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+                let mut r = Response::say(lines.join(" ")).effect(Effect::ShowHud);
+                if !w.song.trim().is_empty() && ctx.spotify.enabled {
+                    r = r.effect(Effect::PlayAfterSpeaking(w.song.trim().to_string()));
+                }
+                r
             }
 
             // ---- brightness ----

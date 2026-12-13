@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const RATE: usize = 16_000;
+/// Audio kept from before speech was noticed: 0.8 s.
+const LEAD_IN: usize = RATE * 8 / 10;
+/// Extra audio kept from before the estimated end of the wake word: 0.25 s.
+const WAKE_MARGIN: usize = RATE / 4;
 
 /// The wake word was spotted.
 #[derive(Debug, Clone, PartialEq)]
@@ -181,9 +185,10 @@ impl Session {
     fn start_of(&self, from: usize) -> usize {
         // Speech that ran straight on from the wake word keeps everything
         // heard since the word, as its start may be in there. Otherwise drop
-        // silence before the speech (the detector notices speech about half a
-        // second late, so keep that much).
-        if self.kind == Kind::Wake && from <= self.pre_roll + RATE / 2 { 0 } else { from.saturating_sub(RATE * 6 / 10) }
+        // silence before the speech. The detector notices speech about half a
+        // second late, and later still for a soft start like "m", so keep a
+        // little more than that.
+        if self.kind == Kind::Wake && from <= self.pre_roll + RATE / 2 { 0 } else { from.saturating_sub(LEAD_IN) }
     }
 }
 
@@ -305,8 +310,13 @@ impl Ears {
                 return out;
             }
             if let Some(d) = wake.filter(|_| !mute) {
+                // Where the wake word ended is an estimate, and a request said
+                // straight after it ("Hikari mute") starts right there: keep a
+                // little more, so its first sound isn't cut. Any end of
+                // "Hikari" this catches is removed from the text afterwards.
                 let pre = d
                     .samples_after
+                    .map(|n| n + WAKE_MARGIN)
                     .unwrap_or((self.settings.pre_roll.as_secs_f32() * RATE as f32) as usize)
                     .min(RATE * 3 / 2);
                 let pre = self.recent(pre);
@@ -329,9 +339,10 @@ impl Ears {
         let end_silence = (self.settings.end_silence.as_secs_f32() * RATE as f32) as usize;
         let s = self.session.as_mut().expect("listening");
         s.audio.extend_from_slice(chunk);
-        // Waiting openly: keep only the last moment of silence.
-        if s.kind == Kind::Open && s.speech_from.is_none() && s.audio.len() > RATE {
-            let drop = s.audio.len() - RATE * 6 / 10;
+        // Waiting openly: keep only the last moment of silence (enough for
+        // the start of speech the detector noticed late).
+        if s.kind == Kind::Open && s.speech_from.is_none() && s.audio.len() > RATE * 3 / 2 {
+            let drop = s.audio.len() - LEAD_IN;
             s.audio.drain(..drop);
             s.partial_at = 0;
         }
@@ -372,6 +383,34 @@ impl Ears {
         }
         out
     }
+}
+
+/// Get a clip ready for the recogniser.
+///
+/// - The offset a cheap microphone can add is removed.
+/// - A quiet clip is turned up (by at most 10 times) so its loudest part sits
+///   near half of full scale. Soft sounds at the start of a word, like the
+///   hum of an "m" or "n", then reach the model clearly.
+/// - A quarter second of silence goes before it and a third after: the models
+///   tend to drop a first sound that starts right at the edge of a clip.
+pub fn prepare(audio: &[f32]) -> Vec<f32> {
+    const BEFORE: usize = RATE / 4;
+    const AFTER: usize = RATE / 3;
+    let mut out = Vec::with_capacity(audio.len() + BEFORE + AFTER);
+    out.resize(BEFORE, 0.0);
+    if audio.is_empty() {
+        out.resize(BEFORE + AFTER, 0.0);
+        return out;
+    }
+    let mean = audio.iter().sum::<f32>() / audio.len() as f32;
+    // The loudest part, ignoring the odd click: the 99.9th percentile.
+    let mut mags: Vec<f32> = audio.iter().map(|s| (s - mean).abs()).collect();
+    let k = ((mags.len() as f32 * 0.999) as usize).min(mags.len() - 1);
+    let peak = *mags.select_nth_unstable_by(k, f32::total_cmp).1;
+    let gain = if peak > 1e-4 { (0.5 / peak).clamp(1.0, 10.0) } else { 1.0 };
+    out.extend(audio.iter().map(|s| ((s - mean) * gain).clamp(-1.0, 1.0)));
+    out.resize(out.len() + AFTER, 0.0);
+    out
 }
 
 /// A 0 to 1 loudness for the orb: −60 dBFS and below is 0, −10 dBFS is 1.
@@ -515,7 +554,7 @@ pub(crate) mod tests {
             // Only the request, without the fragment or the pause before it.
             Heard::Utterance { audio, .. } => {
                 assert_eq!(speech_in(audio), 30);
-                assert!(audio.len() < 30 * CHUNK + CHUNK * 25, "{}", audio.len());
+                assert!(audio.len() < 30 * CHUNK + LEAD_IN + 6 * CHUNK, "{}", audio.len());
             }
             other => panic!("{other:?}"),
         }
@@ -659,6 +698,27 @@ pub(crate) mod tests {
         assert!(run(&mut e, &[wake()]).is_empty());
         e.mute_wake = false;
         assert_eq!(run(&mut e, &[wake()]), vec![Heard::Wake]);
+    }
+
+    #[test]
+    fn clips_are_padded_centred_and_turned_up() {
+        // A quiet clip with an offset.
+        let audio: Vec<f32> = (0..1600).map(|i| 0.1 + 0.02 * ((i as f32) * 0.3).sin()).collect();
+        let out = prepare(&audio);
+        assert_eq!(out.len(), 1600 + RATE / 4 + RATE / 3);
+        assert!(out[..RATE / 4].iter().all(|s| *s == 0.0));
+        let body = &out[RATE / 4..RATE / 4 + 1600];
+        let mean = body.iter().sum::<f32>() / body.len() as f32;
+        let peak = body.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(mean.abs() < 0.01, "{mean}");
+        assert!((0.15..=0.55).contains(&peak), "{peak}");
+        // Loud audio is left as loud as it was; silence stays silent.
+        let loud: Vec<f32> = (0..1600).map(|i| 0.9 * ((i as f32) * 0.3).sin()).collect();
+        let out = prepare(&loud);
+        let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!((0.85..=0.91).contains(&peak), "{peak}");
+        assert!(prepare(&[0.0; 100]).iter().all(|s| *s == 0.0));
+        assert_eq!(prepare(&[]).len(), RATE / 4 + RATE / 3);
     }
 
     #[test]

@@ -9,10 +9,13 @@ authors.workspace = true
 
 [dependencies]
 hikari-core.workspace = true
+hikari-detect.workspace = true
 hikari-display.workspace = true
 hikari-intents.workspace = true
 jiff.workspace = true
 libc.workspace = true
+reqwest.workspace = true
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

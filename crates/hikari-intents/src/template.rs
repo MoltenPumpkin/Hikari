@@ -328,16 +328,55 @@ impl<'a> SlotCache<'a> {
     }
 }
 
-/// How alike two words are, 0 to 1 (normalised edit distance). Short words
-/// and numbers must match exactly.
+/// How alike two words are, 0 to 1: by spelling (normalised edit distance)
+/// or, failing that, by sound. Numbers must match exactly, and short words
+/// must match exactly or sound the same.
 pub fn similarity(a: &str, b: &str) -> f32 {
     if a == b {
         return 1.0;
     }
     let numeric = |s: &str| s.chars().any(|c| c.is_ascii_digit());
-    if a.len() < 4 || b.len() < 4 || numeric(a) || numeric(b) {
+    if numeric(a) || numeric(b) {
         return 0.0;
     }
+    // Speech recognition writes a word as another that sounds like it:
+    // "moot" or "mood" for "mute", "mike" for "mic", "newt" for "mute".
+    let alike = if a.len() >= 3 && b.len() >= 3 && sounds_same(a, b) { SOUNDS_ALIKE } else { 0.0 };
+    if a.len() < 4 || b.len() < 4 {
+        return alike;
+    }
+    spelling(a, b).max(alike)
+}
+
+/// Whether two words have the same [`sound_key`], remembering the keys: the
+/// matcher compares the same few words many times over.
+fn sounds_same(a: &str, b: &str) -> bool {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static KEYS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    }
+    KEYS.with(|keys| {
+        let mut keys = keys.borrow_mut();
+        if keys.len() > 50_000 {
+            keys.clear();
+        }
+        let mut key = |w: &str| match keys.get(w) {
+            Some(k) => k.clone(),
+            None => {
+                let k = sound_key(w);
+                keys.insert(w.to_string(), k.clone());
+                k
+            }
+        };
+        key(a) == key(b)
+    })
+}
+
+/// The similarity given to words that sound the same but are spelt differently.
+const SOUNDS_ALIKE: f32 = 0.8;
+
+fn spelling(a: &str, b: &str) -> f32 {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -351,6 +390,55 @@ pub fn similarity(a: &str, b: &str) -> f32 {
         }
     }
     1.0 - row[b.len()] as f32 / a.len().max(b.len()) as f32
+}
+
+/// A rough key for how an English word sounds: consonants as they are
+/// usually said, each run of vowels as one "a", a silent final "e" dropped,
+/// and a final "d" said as "t". "m" and "n" at the start are one sound, as
+/// the recognisers mix them up most: "mute", "moot", "mood" and "newt" all
+/// give "mat".
+pub fn sound_key(word: &str) -> String {
+    let w: Vec<char> = word.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_lowercase()).collect();
+    let mut w: String = w.into_iter().collect();
+    for (from, to) in [("kn", "n"), ("wr", "r"), ("ps", "s"), ("wh", "w")] {
+        if let Some(rest) = w.strip_prefix(from) {
+            w = format!("{to}{rest}");
+        }
+    }
+    if w.len() > 3 && w.ends_with('e') && !w.ends_with("ee") {
+        w.pop();
+    }
+    if w.len() > 3 && w.ends_with("mb") {
+        w.pop();
+    }
+    let w = w.replace("tch", "ch").replace("sch", "sk").replace("ph", "f").replace("gh", "").replace("ck", "k");
+    let c: Vec<char> = w.chars().collect();
+    let mut out = String::new();
+    for (i, &ch) in c.iter().enumerate() {
+        let next = c.get(i + 1).copied();
+        let last = i + 1 == c.len();
+        let sound = match ch {
+            'a' | 'e' | 'i' | 'o' | 'u' => 'a',
+            'y' if i > 0 => 'a',
+            // "ew", "ow", "aw": the w is part of the vowel.
+            'w' if i > 0 && matches!(c[i - 1], 'a' | 'e' | 'i' | 'o' | 'u') => 'a',
+            'c' if matches!(next, Some('e' | 'i' | 'y')) => 's',
+            'c' | 'q' => 'k',
+            'z' => 's',
+            'x' => {
+                out.push('k');
+                's'
+            }
+            'd' if last => 't',
+            'n' if i == 0 => 'm',
+            other => other,
+        };
+        if out.ends_with(sound) {
+            continue;
+        }
+        out.push(sound);
+    }
+    out
 }
 
 // ---- template syntax ----
@@ -501,5 +589,18 @@ mod tests {
         assert!(similarity("timer", "timmer") > 0.8);
         assert_eq!(similarity("up", "us"), 0.0);
         assert_eq!(similarity("10", "11"), 0.0);
+        // Sound-alikes, short words included.
+        assert!(similarity("mute", "moot") >= 0.8);
+        assert!(similarity("mute", "mood") >= 0.8);
+        assert!(similarity("mute", "newt") >= 0.8);
+        assert!(similarity("mic", "mike") >= 0.8);
+        assert!(similarity("max", "macs") >= 0.8);
+        assert!(similarity("minimize", "minimise") >= 0.8);
+        assert_eq!(similarity("on", "in"), 0.0);
+        // Below the matcher's cut-off of 0.75.
+        assert!(similarity("mute", "music") < 0.75);
+        assert!(similarity("mute", "might") <= 0.8);
+        assert_eq!(sound_key("phone"), "fan");
+        assert_eq!(sound_key("knight"), "mat");
     }
 }

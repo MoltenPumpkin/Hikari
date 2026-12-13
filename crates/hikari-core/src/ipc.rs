@@ -126,6 +126,7 @@ pub struct TranscriptLine {
 }
 
 /// Words being spoken right now, with commands they might be heading for.
+/// After speech ends the text is empty while the suggestions stay a few seconds.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Live {
     pub text: String,

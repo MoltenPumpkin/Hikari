@@ -165,3 +165,56 @@ fn hud_phrases_leave_neighbours_alone() {
         assert_eq!(one(text), (id.to_string(), Level::High), "{text}");
     }
 }
+
+#[test]
+fn spotify_leaves_the_media_keys_alone() {
+    let one = |text: &str| {
+        let r = route(text);
+        assert_eq!(r.len(), 1, "{text}: {r:?}");
+        (r[0].0.clone(), r[0].1)
+    };
+    for (text, id) in [
+        ("play", "media.play"),
+        ("play some music", "media.play"),
+        ("play music", "media.play"),
+        ("resume the music", "media.play"),
+        ("play the next song", "media.next"),
+        ("play the previous song", "media.previous"),
+        ("pause the music", "media.pause"),
+        ("open spotify", "app.open"),
+        ("play back in black by ac dc on spotify", "spotify.play"),
+        ("put on some daft punk", "spotify.play"),
+        ("play the album thriller by michael jackson", "spotify.play"),
+        ("play my liked songs", "spotify.liked"),
+        ("queue mr brightside", "spotify.queue"),
+        ("like this song", "spotify.like"),
+        ("turn on shuffle", "spotify.shuffle_on"),
+        ("stop shuffling", "spotify.shuffle_off"),
+        ("wake up, daddy's home", "fun.welcome_home"),
+        ("Hikari wake up daddy's home", "fun.welcome_home"),
+    ] {
+        assert_eq!(one(text), (id.to_string(), Level::High), "{text}");
+    }
+}
+
+#[test]
+fn misheard_words_still_route() {
+    // What speech recognition writes for words that start softly, or that
+    // sound like others.
+    for (text, id) in [
+        ("moot", "volume.mute"),
+        ("mood the sound", "volume.mute"),
+        ("newt the speakers", "volume.mute"),
+        ("mike off", "mic.mute"),
+        ("mute the mike", "mic.mute"),
+        ("minimise", "hud.hide"),
+        ("switch monitors", "hud.move"),
+        ("move to the other monitors", "hud.move"),
+        ("pause the musik", "media.pause"),
+    ] {
+        let r = route(text);
+        assert_eq!(r.len(), 1, "{text}: {r:?}");
+        assert_eq!(r[0].0, id, "{text}");
+        assert_ne!(r[0].1, Level::Low, "{text}");
+    }
+}

@@ -1185,6 +1185,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "hikari-commands",
  "hikari-core",
  "hikari-detect",
  "libc",
@@ -1201,10 +1202,13 @@ name = "hikari-commands"
 version = "0.1.0"
 dependencies = [
  "hikari-core",
+ "hikari-detect",
  "hikari-display",
  "hikari-intents",
  "jiff",
  "libc",
+ "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

@@ -150,6 +150,8 @@ pub fn context(inner: &Inner) -> Context {
     ctx.screens = hikari_display::screens(&inner.profile.monitors);
     ctx.monitor_names = inner.monitors.names.clone();
     ctx.profiles = inner.monitors.profiles.iter().map(|p| p.name.clone()).collect();
+    ctx.spotify = inner.config.spotify.clone();
+    ctx.welcome_home = inner.config.welcome_home.clone();
     ctx
 }
 

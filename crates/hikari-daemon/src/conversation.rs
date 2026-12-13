@@ -22,6 +22,8 @@ pub const NOT_SURE: &str = "I'm not sure how to do that on my own. If you add a 
 
 /// How long a typed question stays open.
 const TYPED_ANSWER_WINDOW: Duration = Duration::from_secs(120);
+/// How long suggestions stay on screen after speech ends.
+const SUGGESTIONS_LINGER: Duration = Duration::from_secs(8);
 /// How long an alarm rings before giving up.
 const RING_FOR: Duration = Duration::from_secs(60);
 
@@ -167,6 +169,10 @@ struct Talk {
     last: Option<Answer>,
     /// The speech id of an open question, to start listening once it is asked.
     question_id: Option<u64>,
+    /// A song to play once this turn's reply is spoken.
+    then_play: Option<String>,
+    /// The speech id to wait for, and the song to play after it.
+    after_speech: Option<(u64, String)>,
 }
 
 /// The conversation: routing, questions, and what to say.
@@ -178,6 +184,9 @@ pub struct Conversation {
     turn: tokio::sync::Mutex<()>,
     pub voice: VoiceLink,
     ringing: Arc<AtomicBool>,
+    /// Bumped whenever the live words change, so a lingering set of
+    /// suggestions is only cleared if nothing newer replaced it.
+    live_gen: Arc<std::sync::atomic::AtomicU64>,
     /// Command examples, for suggestions while the user speaks.
     examples: RwLock<Vec<crate::suggest::Example>>,
 }
@@ -216,10 +225,17 @@ impl Conversation {
             router: RwLock::new(Arc::new(router)),
             spec_errors: Mutex::new(errors),
             commands: Arc::new(Commands::new(schedule, ctx)),
-            talk: Mutex::new(Talk { pending: None, last: None, question_id: None }),
+            talk: Mutex::new(Talk {
+                pending: None,
+                last: None,
+                question_id: None,
+                then_play: None,
+                after_speech: None,
+            }),
             turn: tokio::sync::Mutex::new(()),
             voice: VoiceLink::default(),
             ringing: Arc::new(AtomicBool::new(false)),
+            live_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             examples: RwLock::new(Vec::new()),
         };
         me.refresh_examples();
@@ -440,6 +456,7 @@ impl Conversation {
                     }
                 }
                 Effect::Stop => self.stop_everything(),
+                Effect::PlayAfterSpeaking(song) => self.talk().then_play = Some(song.clone()),
                 Effect::Repeat => {
                     let last = self.talk().last.clone();
                     match last {
@@ -461,12 +478,55 @@ impl Conversation {
         let mut talk = self.talk();
         talk.pending = None;
         talk.question_id = None;
+        talk.then_play = None;
+        talk.after_speech = None;
+    }
+
+    /// Speech ended: the words move to the transcript, but the suggestions
+    /// stay on screen for a while, so there is time to read them.
+    fn linger_live(&self, daemon: &Arc<Daemon>) {
+        let generation = self.live_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let suggestions = daemon.lock().live.as_ref().map(|l| l.suggestions.clone()).unwrap_or_default();
+        if suggestions.is_empty() {
+            daemon.set_live(None);
+            return;
+        }
+        daemon.set_live(Some(Live { text: String::new(), suggestions }));
+        let (gen_now, daemon) = (self.live_gen.clone(), daemon.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(SUGGESTIONS_LINGER).await;
+            if gen_now.load(Ordering::SeqCst) == generation {
+                daemon.set_live(None);
+            }
+        });
+    }
+
+    /// Play `song` on Spotify in the background, saying only if it fails.
+    fn play_song(self: &Arc<Self>, daemon: &Arc<Daemon>, song: String) {
+        let (me, daemon) = (self.clone(), daemon.clone());
+        tokio::spawn(async move {
+            match me.commands.play_song(&song, hikari_commands::spotify::Want::Any).await {
+                Ok(said) => {
+                    tracing::info!("{said}");
+                    daemon.set_caption(Some(Caption { text: said, kind: CaptionKind::Said, speaker: Speaker::Hikari }));
+                }
+                Err(e) => {
+                    let say = format!("I couldn't start the music: {}.", e.trim_end_matches('.'));
+                    let answer = Answer { say, detail: Vec::new(), question: false, ok: false };
+                    me.deliver(&daemon, &answer, Source::Typed { speak: true });
+                }
+            }
+        });
     }
 
     /// Show and speak an answer.
-    pub fn deliver(&self, daemon: &Arc<Daemon>, answer: &Answer, source: Source) {
+    pub fn deliver(self: &Arc<Self>, daemon: &Arc<Daemon>, answer: &Answer, source: Source) {
+        let then = self.talk().then_play.take();
         if answer.say.is_empty() {
             daemon.set_voice(daemon.rest_voice());
+            if let Some(song) = then {
+                self.play_song(daemon, song);
+            }
             return;
         }
         if source.spoken() {
@@ -478,6 +538,13 @@ impl Conversation {
             speaker: Speaker::Hikari,
         }));
         let id = if source.speaks() { self.voice.speak(&answer.say) } else { None };
+        if let Some(song) = then {
+            match id {
+                // Music would drown the reply: wait for it to finish.
+                Some(id) => self.talk().after_speech = Some((id, song)),
+                None => self.play_song(daemon, song),
+            }
+        }
         match id {
             Some(id) if answer.question => self.talk().question_id = Some(id),
             Some(_) => {}
@@ -565,12 +632,18 @@ impl Conversation {
             }
             Event::Thinking => daemon.set_voice(VoiceState { phase: VoicePhase::Thinking, ..Default::default() }),
             Event::Partial { text } => {
-                let suggestions = self.suggest(&text);
+                let mut suggestions = self.suggest(&text);
+                // A half-heard word can match nothing for a moment: keep the
+                // last suggestions rather than flicker them away.
+                if suggestions.is_empty() {
+                    suggestions = daemon.lock().live.as_ref().map(|l| l.suggestions.clone()).unwrap_or_default();
+                }
+                self.live_gen.fetch_add(1, Ordering::SeqCst);
                 daemon.set_live(Some(Live { text, suggestions }));
             }
             Event::Heard { text, answer: _, overheard } => {
                 tracing::info!("heard: {text}");
-                daemon.set_live(None);
+                self.linger_live(daemon);
                 daemon.push_transcript(true, Speaker::Hikari, &text);
                 daemon.set_caption(Some(Caption {
                     text: text.clone(),
@@ -590,7 +663,7 @@ impl Conversation {
                         t.pending = None;
                     }
                 }
-                daemon.set_live(None);
+                self.linger_live(daemon);
                 daemon.set_voice(daemon.rest_voice());
                 if phase == VoicePhase::Listening {
                     daemon.set_caption(None);
@@ -601,6 +674,19 @@ impl Conversation {
             }
             Event::Spoke { id, interrupted } => {
                 daemon.set_voice(daemon.rest_voice());
+                let song = {
+                    let mut t = self.talk();
+                    match t.after_speech.take() {
+                        Some((at, song)) if at == id => (!interrupted).then_some(song),
+                        other => {
+                            t.after_speech = other;
+                            None
+                        }
+                    }
+                };
+                if let Some(song) = song {
+                    self.play_song(daemon, song);
+                }
                 let ask = {
                     let mut t = self.talk();
                     let ask = t.question_id == Some(id) && !interrupted;

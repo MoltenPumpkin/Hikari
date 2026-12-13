@@ -38,6 +38,8 @@ if-addrs = "0.16"
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
 png = "0.18"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
+# SHA-256 and random bytes for the Spotify sign-in (already used by rustls).
+ring = "0.17"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 # The pure-Rust `ring` provider avoids needing CMake and a C toolchain for TLS.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
